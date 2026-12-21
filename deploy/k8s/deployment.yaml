@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
 # Public base. The overlay supplies, by patch:
@@ -12,8 +11,6 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: triagebot
-  # annotations:
-  #   <workload identity annotation>: <set by the overlay>
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -37,19 +34,16 @@ spec:
       # GKE workload identity authenticates through the metadata server, not
       # the Kubernetes API, so the pod needs no API token.
       automountServiceAccountToken: false
-      # The process finishes in-flight handlers on SIGTERM and exits 0.
+      # Handlers drain on SIGTERM; see triagebot.app.
       terminationGracePeriodSeconds: 60
       securityContext:
         runAsNonRoot: true
-        runAsUser: 10001
-        runAsGroup: 10001
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: triagebot
           image: triagebot # replaced by the overlay
-          # No command or args: the image's exec-form entrypoint runs `triagebot`.
           env:
             - name: TRIAGEBOT_CONFIG
               value: /etc/triagebot/config.yaml

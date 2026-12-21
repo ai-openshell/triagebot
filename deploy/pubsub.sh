@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
 # Creates (or updates) the Pub/Sub resources TriageBot reads from. Safe to rerun.
@@ -11,17 +10,17 @@
 #
 # Required: PROJECT, BOT_SERVICE_ACCOUNT (gets subscribe rights on the
 # subscription only). Optional: FACTORY_SERVICE_ACCOUNT (gets publish-only
-# rights on the topic), and the names below.
+# rights on the topic).
 set -euo pipefail
 
 : "${PROJECT:?set PROJECT to the Google Cloud project ID}"
 : "${BOT_SERVICE_ACCOUNT:?set BOT_SERVICE_ACCOUNT to the bot service account email}"
 FACTORY_SERVICE_ACCOUNT="${FACTORY_SERVICE_ACCOUNT:-}"
-SCHEMA="${SCHEMA:-triagebot-events}"
-TOPIC="${TOPIC:-triagebot-events}"
-SUBSCRIPTION="${SUBSCRIPTION:-triagebot}"
-DEAD_LETTER_TOPIC="${DEAD_LETTER_TOPIC:-${TOPIC}-dead-letter}"
-DEAD_LETTER_SUBSCRIPTION="${DEAD_LETTER_SUBSCRIPTION:-${TOPIC}-dead-letter}"
+SCHEMA=triagebot-events
+TOPIC=triagebot-events
+SUBSCRIPTION=triagebot
+DEAD_LETTER_TOPIC=triagebot-events-dead-letter
+DEAD_LETTER_SUBSCRIPTION=triagebot-events-dead-letter
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROTO="${ROOT}/proto/triagebot/v1/envelope.proto"
@@ -53,8 +52,7 @@ if ! exists topics describe "${DEAD_LETTER_TOPIC}"; then
 fi
 if ! exists subscriptions describe "${DEAD_LETTER_SUBSCRIPTION}"; then
   # Keeps dead-lettered messages so an operator can inspect them.
-  g subscriptions create "${DEAD_LETTER_SUBSCRIPTION}" \
-    --topic="${DEAD_LETTER_TOPIC}" --message-retention-duration=7d
+  g subscriptions create "${DEAD_LETTER_SUBSCRIPTION}" --topic="${DEAD_LETTER_TOPIC}"
 fi
 
 if exists topics describe "${TOPIC}"; then
@@ -67,11 +65,9 @@ else
   g topics create "${TOPIC}" --schema="${SCHEMA}" --message-encoding=json
 fi
 
-# Ordering and retention are set only at creation (ordering cannot be turned
-# on later); the ack deadline, retry policy and dead-letter policy are also
-# applied on rerun.
+# Ordering is set only at creation (it cannot be turned on later); the retry
+# policy and dead-letter policy are also applied on rerun.
 RETRY_AND_DEAD_LETTER=(
-  --ack-deadline=60
   --min-retry-delay=10s --max-retry-delay=600s
   --dead-letter-topic="projects/${PROJECT}/topics/${DEAD_LETTER_TOPIC}"
   --max-delivery-attempts=20
@@ -84,7 +80,7 @@ if exists subscriptions describe "${SUBSCRIPTION}"; then
   g subscriptions update "${SUBSCRIPTION}" "${RETRY_AND_DEAD_LETTER[@]}"
 else
   g subscriptions create "${SUBSCRIPTION}" --topic="${TOPIC}" \
-    --enable-message-ordering --message-retention-duration=7d \
+    --enable-message-ordering \
     "${RETRY_AND_DEAD_LETTER[@]}"
 fi
 
@@ -108,8 +104,3 @@ if [[ -n "${FACTORY_SERVICE_ACCOUNT}" ]]; then
     --member="serviceAccount:${FACTORY_SERVICE_ACCOUNT}" \
     --role=roles/pubsub.publisher >/dev/null
 fi
-
-echo "IAM bindings:"
-g subscriptions get-iam-policy "${SUBSCRIPTION}"
-g topics get-iam-policy "${TOPIC}"
-g topics get-iam-policy "${DEAD_LETTER_TOPIC}"

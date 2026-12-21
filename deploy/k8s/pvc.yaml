@@ -1,7 +1,6 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Holds the SQLite database (db_path in the config, /data/triagebot.db).
+# Holds the SQLite database (`db_path` in the config).
 # An overlay sets storageClassName and the size if the defaults do not fit.
 apiVersion: v1
 kind: PersistentVolumeClaim
