@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "6f1c2a10-0010-4a00-8000-000000000010",
+  "ordering_key": "run:50509509099",
+  "sent_at": "2026-12-21T14:10:00Z",
+  "run_rerun_started": {
+    "run_id": 50509509099,
+    "new_attempt": 2,
+    "url": "https://github.com/ai-openshell/openshell/actions/runs/50509509099"
+  }
+}

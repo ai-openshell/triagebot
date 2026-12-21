@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "id": "6f1c2a10-0007-4a00-8000-000000000007",
+  "ordering_key": "run:50509509099",
+  "sent_at": "2026-12-21T15:00:00Z",
+  "run_succeeded": {
+    "repo": "openshell",
+    "workflow": "Release",
+    "run_id": 50509509099,
+    "attempt": 2,
+    "tag": "v0.1.0",
+    "url": "https://github.com/ai-openshell/openshell/actions/runs/50509509099"
+  }
+}

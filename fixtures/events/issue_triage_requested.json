@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "6f1c2a10-0001-4a00-8000-000000000001",
+  "ordering_key": "issue:openshell#6767",
+  "sent_at": "2026-12-21T12:00:00Z",
+  "issue_triage_requested": {
+    "issue": {"repo": "openshell", "number": 6767},
+    "triage_id": "triage-6767-1",
+    "title": "Sandbox fails to start when the policy file is empty",
+    "author": "octocat",
+    "labels": ["bug", "state:triage-needed"],
+    "body_excerpt": "Starting a sandbox with an empty policy file exits with an unhelpful error.",
+    "url": "https://github.com/ai-openshell/openshell/issues/6767"
+  }
+}
