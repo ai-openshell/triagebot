@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import json
 import logging
@@ -7,7 +6,7 @@ from types import MappingProxyType
 
 import pytest
 
-from tests.fakes import FakeSlack
+from tests.fakes import FakeSlack, make_cfg
 from triagebot.config import Config, WorkflowConfig
 from triagebot.events import Envelope
 from triagebot.presenter import Presenter, RetryLater
@@ -25,25 +24,14 @@ KEY = f"run:{RUN}"
 URL1 = f"https://github.com/example-org/example/actions/runs/{RUN}/attempts/1"
 URL2 = f"https://github.com/example-org/example/actions/runs/{RUN}/attempts/2"
 T0 = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
-REACTIONS = {
-    "working": ("eyes",),
-    "waiting": ("waiting-for-someone-to-do-something",),
-    "rerunning": ("rerunning-once", "repeat_one"),
-    "error": ("warning",),
-    "first_pass": ("tada",),
-    "done": ("white_check_mark",),
-    "failed": ("x",),
-}
+APP = "A0000000000"
 Verdict = Envelope.AnalysisResult
 
 
 def _cfg() -> Config:
-    return Config(
-        team_id="T0000000000",
+    return make_cfg(
         channel_id=CH,
-        app_id="A0000000000",
-        bot_id="B0000000000",
-        webhook_bot_ids=(WEBHOOK_BOT,),
+        app_id=APP,
         org="example-org",
         repos=("example",),
         workflows=MappingProxyType(
@@ -52,10 +40,6 @@ def _cfg() -> Config:
                 "nightly": WorkflowConfig(mode="find", mentions=(MENTION,)),
             }
         ),
-        github_client_id="client",
-        reactions=MappingProxyType(REACTIONS),
-        db_path=":memory:",
-        pubsub_subscription="projects/example-project/subscriptions/s",
     )
 
 
@@ -64,6 +48,8 @@ class Rig:
         self.cfg = _cfg()
         self.store = Store(str(tmp_path / "db.sqlite"), "T0000000000")
         self.slack = FakeSlack()
+        # bots.info resolves the webhook's bot to this app.
+        self.slack.bot_apps[WEBHOOK_BOT] = APP
         self.presenter = Presenter(self.cfg, self.store, self.slack)
         self.clock = T0
         self.events = RunEvents(

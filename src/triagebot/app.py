@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Process entry point: wires the queue, Slack and the timeout ticker together.
 
@@ -97,20 +96,25 @@ def load_secrets(env: Mapping[str, str]) -> Secrets:
     )
 
 
-def _load_config(env: Mapping[str, str]) -> Config:
-    path = env.get("TRIAGEBOT_CONFIG", "")
-    if not path:
-        raise StartupError("TRIAGEBOT_CONFIG is not set")
+def read_config(path: str, source: str) -> Config:
+    """Load the config file; errors name `source` (where the path came from)."""
     problem = ""
     try:
         return config.load(path)
     except ValueError as exc:  # config.py's messages name keys only
         problem = f"config: {exc}"
     except OSError:
-        problem = "TRIAGEBOT_CONFIG: the file cannot be read"
+        problem = f"{source}: the file cannot be read"
     except yaml.YAMLError:
         problem = "config: not valid YAML"
     raise StartupError(problem)
+
+
+def _load_config(env: Mapping[str, str]) -> Config:
+    path = env.get("TRIAGEBOT_CONFIG", "")
+    if not path:
+        raise StartupError("TRIAGEBOT_CONFIG is not set")
+    return read_config(path, "TRIAGEBOT_CONFIG")
 
 
 def quiet_libraries() -> None:
@@ -212,7 +216,7 @@ def run(cfg: Config, secrets: Secrets, clients: Clients | None = None) -> None:
 
         intake = Intake(
             store,
-            IssueEvents(cfg, store, slack, presenter),
+            IssueEvents(cfg, store, presenter),
             RunEvents(cfg, store, slack, presenter, now),
             lock=handler_lock,
             stop=stop,

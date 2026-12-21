@@ -1,9 +1,7 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-from types import MappingProxyType
-
 import pytest
 
+from tests.fakes import make_cfg
 from triagebot.commands import Command, IssueRef, parse
 from triagebot.config import Config
 from triagebot.store import Item
@@ -12,20 +10,7 @@ CH = "C0000000000"
 
 
 def _cfg() -> Config:
-    return Config(
-        team_id="T0000000000",
-        channel_id=CH,
-        app_id="A0000000000",
-        bot_id="B0000000000",
-        webhook_bot_ids=(),
-        org="ai-openshell",
-        repos=("openshell", "triagebot"),
-        workflows=MappingProxyType({}),
-        github_client_id="client",
-        reactions=MappingProxyType({}),
-        db_path=":memory:",
-        pubsub_subscription="projects/example-project/subscriptions/s",
-    )
+    return make_cfg(channel_id=CH, org="ai-openshell", repos=("openshell", "triagebot"))
 
 
 def _card(repo: str = "openshell", number: int = 42) -> Item:

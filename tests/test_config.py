@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import json
 from pathlib import Path
@@ -47,7 +46,6 @@ def test_loads_example():
     assert cfg.channel_id == "C0000000000"
     assert cfg.app_id == "A0000000000"
     assert cfg.bot_id == "B0000000000"
-    assert cfg.webhook_bot_ids == ("B0000000001",)
     assert cfg.org == "ai-openshell"
     assert cfg.repos[0] == "openshell"
     assert cfg.workflows["release-prerelease"].mode == "find"

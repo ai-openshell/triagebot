@@ -9,6 +9,7 @@ min_version = { soft = "2026.9.9" }
 idiomatic_version_file_enable_tools = ["python"]
 
 [tools]
+buf = "1.72.0"
 uv = "0.10.12"
 
 [tasks.sync]

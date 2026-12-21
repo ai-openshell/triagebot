@@ -1,15 +1,12 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Turns `issue.*` queue events into Slack actions."""
 
 from typing import cast
 
-from triagebot.audit import audit
 from triagebot.config import Config, configured_repo
 from triagebot.events import Envelope
 from triagebot.presenter import BOT, Presenter
 from triagebot.render import markdown_reply
-from triagebot.slack_port import SlackPort
 from triagebot.status import IssuePhase, issue_phase_after_state_change
 from triagebot.store import Item, Store, issue_key
 
@@ -18,27 +15,19 @@ _TITLES = {
     "issue_triage_report": "Triage report",
     "issue_triage_failed": "Triage failed",
 }
-# Event IDs whose thread reply was posted for the current triage run, so a
-# redelivered event does not reply twice.
-_REPLIED = "replied_events"
 
 
 class IssueEvents:
-    def __init__(
-        self, cfg: Config, store: Store, slack: SlackPort, presenter: Presenter
-    ):
+    def __init__(self, cfg: Config, store: Store, presenter: Presenter):
         self._cfg = cfg
         self._store = store
-        self._slack = slack
         self._presenter = presenter
 
     def _audit(self, action: str, env: Envelope) -> None:
-        audit(action, user=None, channel=self._cfg.channel_id, correlation_id=env.id)
+        self._presenter.audit_event(action, env.id)
 
     def handle(self, env: Envelope) -> None:
         kind = env.WhichOneof("payload")
-        if kind not in ("issue_triage_requested", "issue_state_changed", *_TITLES):
-            raise ValueError(f"not an issue event: {kind}")
         ref: Envelope.IssueRef = getattr(env, kind).issue
         # Act only on configured repos, keyed by the config's spelling, so a
         # differently cased event never makes a second card.
@@ -117,12 +106,9 @@ class IssueEvents:
             self._audit("ignored_stale_triage", env)
             return
 
-        replied = item.data.get(_REPLIED) or []
-        if env.id not in replied:
-            self._presenter.reply(item, markdown_reply(_TITLES[kind], p.markdown))
-            item.data[_REPLIED] = [*replied, env.id]
-            self._store.put_item(item)
-            self._audit("replied", env)
+        self._presenter.reply_once(
+            item, env.id, markdown_reply(_TITLES[kind], p.markdown)
+        )
 
         if kind == "issue_triage_report" and item.phase == "working":
             self._presenter.set_phase(item, "waiting")

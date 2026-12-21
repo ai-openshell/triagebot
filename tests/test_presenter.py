@@ -1,23 +1,24 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import json
 import logging
 
 import pytest
 
-from tests.fakes import FakeSlack
-from tests.test_issue_events import CH, USER, _cfg
+from tests.fakes import FakeSlack, make_cfg
 from triagebot.presenter import Presenter, RetryLater
 from triagebot.slack_port import RateLimited
 from triagebot.status import BAR_HEX
 from triagebot.store import Item, Store
+
+CH = "C0000000000"
+USER = "U0000000000"
 
 
 @pytest.fixture
 def parts(tmp_path):
     store = Store(str(tmp_path / "db.sqlite"), "T0000000000")
     slack = FakeSlack()
-    return store, slack, Presenter(_cfg(), store, slack)
+    return store, slack, Presenter(make_cfg(channel_id=CH), store, slack)
 
 
 def _run_item(**kw) -> Item:
@@ -139,7 +140,6 @@ def test_post_without_reaction_waits_for_resume_control(parts):
     presenter.post(item, react=False)
     assert item.controller == "bot"
     assert _bot(slack, item.ts) == set()
-    assert "reaction_pending" not in store.get_item("run:42").data
 
     presenter.set_phase(item, "rerunning")
     slack.delete_message(CH, item.ts)

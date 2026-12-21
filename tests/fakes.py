@@ -1,9 +1,31 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""In-memory SlackPort used by tests."""
+"""Test doubles: an in-memory SlackPort and a config builder."""
 
+from types import MappingProxyType
+from typing import Any
+
+from triagebot.config import _DEFAULT_REACTIONS, Config
 from triagebot.render import Message
 from triagebot.slack_port import MessageGone, SlackError
+
+
+def make_cfg(**overrides: Any) -> Config:
+    """A valid Config with placeholder IDs; keyword arguments replace fields."""
+    fields: dict[str, Any] = {
+        "team_id": "T0000000000",
+        "channel_id": "C0000000000",
+        "app_id": "A0000000000",
+        "bot_id": "B0000000000",
+        "org": "ai-openshell",
+        "repos": ("openshell",),
+        "workflows": {},
+        "github_client_id": "Iv0000000000",
+        "reactions": MappingProxyType(dict(_DEFAULT_REACTIONS)),
+        "db_path": ":memory:",
+        "pubsub_subscription": "projects/example-project/subscriptions/triagebot",
+    }
+    fields.update(overrides)
+    return Config(**fields)
 
 
 class FakeSlack:

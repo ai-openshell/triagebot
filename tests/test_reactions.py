@@ -1,12 +1,9 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import json
-from types import MappingProxyType
 
 import pytest
 
-from tests.fakes import FakeSlack
-from triagebot.config import Config
+from tests.fakes import FakeSlack, make_cfg
 from triagebot.presenter import Presenter
 from triagebot.reactions import Reactions
 from triagebot.slack_port import RateLimited, SlackError
@@ -16,33 +13,11 @@ CH = "C0000000000"
 PERSON = "U0000000001"
 OTHER = "U0000000002"
 BOT_USER = "U0000000099"
-REACTIONS = {
-    "working": ("eyes",),
-    "waiting": ("waiting-for-someone-to-do-something",),
-    "rerunning": ("rerunning-once", "repeat_one"),
-    "error": ("warning",),
-    "first_pass": ("tada",),
-    "done": ("white_check_mark",),
-    "failed": ("x",),
-}
 
 
 class Rig:
     def __init__(self, tmp_path):
-        self.cfg = Config(
-            team_id="T0000000000",
-            channel_id=CH,
-            app_id="A0000000000",
-            bot_id="B0000000000",
-            webhook_bot_ids=("B0000000001",),
-            org="example-org",
-            repos=("example",),
-            workflows=MappingProxyType({}),
-            github_client_id="client",
-            reactions=MappingProxyType(REACTIONS),
-            db_path=":memory:",
-            pubsub_subscription="projects/example-project/subscriptions/s",
-        )
+        self.cfg = make_cfg(channel_id=CH, org="example-org", repos=("example",))
         self.store = Store(str(tmp_path / "db.sqlite"), "T0000000000")
         self.slack = FakeSlack()
         self.presenter = Presenter(self.cfg, self.store, self.slack)

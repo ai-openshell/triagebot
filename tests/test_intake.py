@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import dataclasses
 import json
@@ -8,14 +7,13 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
-from types import MappingProxyType
 
 import pytest
 from cryptography.fernet import Fernet
 from google.protobuf import json_format
 
-from tests.fakes import FakeSlack
-from triagebot import app, intake
+from tests.fakes import FakeSlack, make_cfg
+from triagebot import app
 from triagebot import audit as audit_module
 from triagebot.config import Config
 from triagebot.events import Envelope
@@ -40,29 +38,12 @@ SECRET_TEXT = "do-not-log-this"
 
 
 def _cfg(db_path: str = ":memory:") -> Config:
-    return Config(
+    return make_cfg(
         team_id=TEAM,
         channel_id=CH,
-        app_id="A0000000000",
-        bot_id="B0000000000",
-        webhook_bot_ids=("B0000000001",),
         org="example-org",
         repos=("example",),
-        workflows=MappingProxyType({}),
-        github_client_id="client",
-        reactions=MappingProxyType(
-            {
-                "working": ("eyes",),
-                "waiting": ("waiting-for-someone-to-do-something",),
-                "rerunning": ("rerunning-once", "repeat_one"),
-                "error": ("warning",),
-                "first_pass": ("tada",),
-                "done": ("white_check_mark",),
-                "failed": ("x",),
-            }
-        ),
         db_path=db_path,
-        pubsub_subscription="projects/example-project/subscriptions/s",
     )
 
 
@@ -124,7 +105,7 @@ class Rig:
         self.store = Store(str(tmp_path / "db.sqlite"), TEAM)
         self.slack = FakeSlack()
         self.presenter = Presenter(self.cfg, self.store, self.slack)
-        self.issue = IssueEvents(self.cfg, self.store, self.slack, self.presenter)
+        self.issue = IssueEvents(self.cfg, self.store, self.presenter)
         self.run = RunEvents(
             self.cfg, self.store, self.slack, self.presenter, lambda: datetime.now(UTC)
         )
@@ -296,18 +277,6 @@ def test_run_event_reaches_run_handler(rig):
     assert rig.slack.calls == []
 
 
-def test_unrouted_event_acked_and_audited(tmp_path, caplog, monkeypatch):
-    caplog.set_level(logging.INFO)
-    monkeypatch.setattr(intake, "event_type", lambda env: "other.kind")
-    issue, run = Recorder(), Recorder()
-    i = _stub_intake(tmp_path, issue, run)
-    assert i.handle_bytes(requested("u1")) == "ack"
-    assert issue.seen == [] and run.seen == []
-    assert [(a["action"], a["correlation_id"]) for a in _audits(caplog)] == [
-        ("unrouted_event", "u1")
-    ]
-
-
 def test_same_event_in_flight_is_nacked(tmp_path):
     issue = Recorder()
     i = _stub_intake(tmp_path, issue)
@@ -375,10 +344,6 @@ def test_block_expires_when_the_blocker_never_returns(tmp_path):
     assert i.handle_bytes(state_changed("e2"), ordering_key=KEY7) == "nack"
     now[0] = BLOCK_TIMEOUT
     assert i.handle_bytes(state_changed("e2"), ordering_key=KEY7) == "ack"
-
-
-def test_block_timeout_is_30_minutes():
-    assert BLOCK_TIMEOUT == 30 * 60
 
 
 def test_blocker_nacked_again_refreshes_its_hold(tmp_path):

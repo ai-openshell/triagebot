@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Seam test: the real handlers wired together, against fake Slack and GitHub."""
 
@@ -48,7 +47,7 @@ class Flow:
         presenter = Presenter(cfg, self.store, self.slack)
         self.intake = Intake(
             self.store,
-            IssueEvents(cfg, self.store, self.slack, presenter),
+            IssueEvents(cfg, self.store, presenter),
             RunEvents(cfg, self.store, self.slack, presenter, lambda: NOW),
         )
         requests = Requests(

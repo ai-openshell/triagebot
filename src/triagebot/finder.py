@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Find a message posted by the bot's own incoming webhook."""
 
@@ -46,8 +45,6 @@ def _ours(
         # The bot's own posts are never the webhook notice, and its cards
         # carry untrusted GitHub text that can contain any key.
         return False
-    if bot_id in cfg.webhook_bot_ids:
-        return True
     if bot_id not in cache:
         try:
             cache[bot_id] = slack.bot_app_id(bot_id)

@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -28,9 +27,7 @@ class FakeGitHub:
 
 
 def tokenset(access: str, refresh: str, ttl: int = 28800) -> TokenSet:
-    return TokenSet(
-        access, NOW + timedelta(seconds=ttl), refresh, NOW + timedelta(days=180)
-    )
+    return TokenSet(access, NOW + timedelta(seconds=ttl), refresh)
 
 
 class Clock:
@@ -75,7 +72,6 @@ def test_tokens_refresh_rotates_stored_refresh_token(env):
     assert gh.calls == ["rt1", "rt2"]
     link = store.get_link("U0000000000")
     assert link.github_login == "example-maintainer-1"
-    assert link.refresh_expires_at == NOW + timedelta(days=180)
 
 
 def test_cache_lost_on_restart_refreshes_from_store(env):

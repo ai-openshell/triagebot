@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Carry out @mention requests: authorize the person, change labels as them, answer."""
 
@@ -10,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from triagebot.audit import audit
-from triagebot.commands import Command, IssueRef, parse
+from triagebot.commands import ERR_PR, Command, IssueRef, parse
 from triagebot.config import Config
 from triagebot.github import (
     AuthExpired,
@@ -29,6 +28,7 @@ from triagebot.tokens import TokenKeyMismatch, Tokens
 _log = logging.getLogger(__name__)
 
 PENDING_TIMEOUT = timedelta(minutes=10)
+_TIMEOUT_MINUTES = int(PENDING_TIMEOUT.total_seconds() // 60)
 THUMBS_UP = "thumbsup"
 THUMBS_DOWN = "thumbsdown"
 
@@ -42,7 +42,6 @@ NOT_LINKED = "Please `@TriageBot link` first."
 EXPIRED = "Your GitHub authorization expired. Please `@TriageBot link` again."
 TRY_AGAIN = "GitHub isn't answering right now. Try again in a few minutes."
 INVALID_ISSUE = "That doesn't look like a valid issue."
-PR_UNSUPPORTED = "PRs aren't supported"
 ALREADY_DECIDED = "Already decided. Reply `@TriageBot triage` here to re-triage."
 CODE_EXPIRED = "The code expired. `@TriageBot link` to try again."
 LINK_IN_PROGRESS = "A link is already in progress."
@@ -156,7 +155,7 @@ class Requests:
             self._slack.reply(
                 p.channel,
                 p.thread_ts,
-                f"No triage started for {ref} after 10 minutes.",
+                f"No triage started for {ref} after {_TIMEOUT_MINUTES} minutes.",
             )
         except MessageGone:
             pass  # the thread is gone; nothing left to tell
@@ -238,7 +237,7 @@ class Requests:
         card = self._store.get_item(key)
         if card is None:
             if self._gh.is_pull_request(token, ref.repo, ref.number):
-                raise _Refused(PR_UNSUPPORTED, "refused_pull_request")
+                raise _Refused(ERR_PR, "refused_pull_request")
             self._react(req, THUMBS_UP)
             self._flip(token, ref, req)
             self._reply(req, f"Triage requested for {ref.repo}#{ref.number}.")

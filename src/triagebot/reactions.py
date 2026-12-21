@@ -1,15 +1,16 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """A person's status reaction on an item's message: take control, or end the item."""
+
+from typing import get_args
 
 from triagebot.audit import audit
 from triagebot.config import Config
 from triagebot.presenter import BOT, Presenter, RetryLater
 from triagebot.slack_port import SlackError
-from triagebot.status import TERMINAL, reaction_status
+from triagebot.status import TERMINAL, IssuePhase, reaction_status
 from triagebot.store import Store
 
-_ISSUE_PHASES = frozenset({"working", "waiting", "done", "error"})
+_ISSUE_PHASES = frozenset(get_args(IssuePhase))
 
 
 class Reactions:

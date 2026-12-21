@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import json
 from datetime import UTC, datetime, timedelta
@@ -84,7 +83,6 @@ def test_device_flow_pending_then_token(gh):
     assert ts.access_token == "at"
     assert ts.refresh_token == "rt"
     assert ts.expires_at == NOW + timedelta(seconds=28800)
-    assert ts.refresh_expires_at == NOW + timedelta(seconds=15811200)
     body = route.calls[0].request.content.decode()
     assert "urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code" in body
     assert route.calls[0].request.headers["accept"] == "application/json"
@@ -208,7 +206,6 @@ def test_token_and_device_code_reprs_hide_secrets():
         access_token="access-secret",
         expires_at=NOW,
         refresh_token="refresh-secret",
-        refresh_expires_at=NOW,
     )
     code = DeviceCode(
         device_code="device-secret",
@@ -281,7 +278,7 @@ def test_error_does_not_leak_token_or_body(gh):
     assert "body-with" not in str(exc.value)
 
 
-# --- review fixes -----------------------------------------------------
+# --- input validation and edge cases ---
 
 
 @respx.mock

@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Developer tool: feed sample events to the bot before a real publisher exists.
 
@@ -42,9 +41,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-import yaml
-
-from triagebot import audit, config
+from triagebot import audit
 from triagebot.config import Config
 from triagebot.events import MAX_BYTES, InvalidEvent, decode
 from triagebot.intake import Intake, Outcome
@@ -201,10 +198,8 @@ def publish(
 ) -> int:
     """Publish each fixture with its ordering_key; returns how many were sent.
 
-    Fixtures must already be validated (see `load_fixtures`).
+    The topic and fixtures must already be validated (see `_run_publish`).
     """
-    if not _TOPIC.fullmatch(topic):
-        raise DevError("--topic must look like projects/P/topics/T")
     for path, data in fixtures:
         key = decode(data).ordering_key
         publisher.publish(topic, data, ordering_key=key).result()
@@ -228,22 +223,18 @@ def build_intake(
     presenter = Presenter(cfg, store, slack)
     return Intake(
         store,
-        IssueEvents(cfg, store, slack, presenter),
+        IssueEvents(cfg, store, presenter),
         RunEvents(cfg, store, slack, presenter, now),
     )
 
 
 def _load_config(path: str) -> Config:
-    problem = ""
+    from triagebot import app as app_module
+
     try:
-        return config.load(path)
-    except ValueError as exc:  # config.py's messages name keys only
-        problem = f"config: {exc}"
-    except OSError:
-        problem = "--config: the file cannot be read"
-    except yaml.YAMLError:
-        problem = "config: not valid YAML"
-    raise DevError(problem)
+        return app_module.read_config(path, "--config")
+    except app_module.StartupError as exc:
+        raise DevError(str(exc)) from None
 
 
 def _make_slack(token: str) -> SlackPort:

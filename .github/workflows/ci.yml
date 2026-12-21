@@ -31,6 +31,7 @@ jobs:
           include: >-
             *.py *.pyi *.sh *.toml *.yml *.yaml
             Dockerfile* */Dockerfile*
+          exclude: src/triagebot/gen/*
 
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
 

@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import json
 from datetime import UTC, datetime
@@ -33,7 +32,6 @@ team_id: T0000000000
 channel_id: {CH}
 app_id: A0000000000
 bot_id: B0000000000
-webhook_bot_ids: [B0000000001]
 org: example-org
 repos: [openshell]
 workflows:
@@ -221,12 +219,6 @@ def test_publish_sends_each_file_with_its_ordering_key(tmp_path, capsys):
     [(topic, data, key)] = pub.sent
     assert (topic, key, json.loads(data)["id"]) == (TOPIC, "issue:x#1", "a-s")
     assert capsys.readouterr().out == f"published: {path}\n"
-
-
-def test_publish_rejects_a_malformed_topic(tmp_path):
-    path = _event(tmp_path, "a.json", "a")
-    with pytest.raises(DevError, match="--topic"):
-        dev.publish(FakePublisher(), "nonsense", dev.load_fixtures([path]))
 
 
 def test_publish_command_validates_files_before_the_pubsub_client_is_built(

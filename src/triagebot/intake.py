@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Hands queue events and Slack events to their handlers.
 
@@ -68,10 +67,6 @@ class QueueMessage(Protocol):
     def ack(self) -> None: ...
 
     def nack(self) -> None: ...
-
-
-class _Unrouted(Exception):
-    """No handler takes this event type."""
 
 
 class Intake:
@@ -160,9 +155,6 @@ class Intake:
             with self._lock:
                 self._dispatch(env, kind)
                 self._store.claim_event(done_id)
-        except _Unrouted:
-            audit("unrouted_event", user=None, channel="", correlation_id=env.id)
-            outcome = ("ack", 0)
         except RetryLater as exc:
             _log.info(
                 "event deferred: id=%s type=%s retry_after=%s",
@@ -200,12 +192,11 @@ class Intake:
             del self._blocked[key]
 
     def _dispatch(self, env: Envelope, kind: str) -> None:
+        # decode admits only issue.* and run.* events.
         if kind.startswith("issue."):
             self._issue.handle(env)
-        elif kind.startswith("run."):
-            self._run.handle(env)
         else:
-            raise _Unrouted()
+            self._run.handle(env)
 
 
 class SlackEvents:

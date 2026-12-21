@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """GitHub REST client: device-flow sign-in, permission checks, label changes.
 
@@ -55,7 +54,6 @@ class TokenSet:
     access_token: str = field(repr=False)
     expires_at: datetime
     refresh_token: str = field(repr=False)
-    refresh_expires_at: datetime
 
 
 class AuthExpired(Exception):
@@ -236,8 +234,6 @@ class GitHubClient:
                 access_token=body["access_token"],
                 expires_at=now + timedelta(seconds=int(body["expires_in"])),
                 refresh_token=body["refresh_token"],
-                refresh_expires_at=now
-                + timedelta(seconds=int(body["refresh_token_expires_in"])),
             )
         except (KeyError, TypeError, ValueError):
             ts = None

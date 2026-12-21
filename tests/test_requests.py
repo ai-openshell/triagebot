@@ -1,13 +1,11 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import json
 import logging
 from datetime import UTC, datetime, timedelta
-from types import MappingProxyType
 
 import pytest
 
-from tests.fakes import FakeSlack
+from tests.fakes import FakeSlack, make_cfg
 from triagebot.config import Config
 from triagebot.github import (
     AuthExpired,
@@ -28,15 +26,6 @@ USER = "U0000000000"
 OTHER_USER = "U0000000002"
 BOT_MENTION = "<@U0000000001>"
 WAITING = "waiting-for-someone-to-do-something"
-REACTIONS = {
-    "working": ("eyes",),
-    "waiting": (WAITING,),
-    "rerunning": ("rerunning-once", "repeat_one"),
-    "error": ("warning",),
-    "first_pass": ("tada",),
-    "done": ("white_check_mark",),
-    "failed": ("x",),
-}
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 TRIAGE_NEEDED = "state:triage-needed"
 DEVICE_SECRET = "device-secret-value"
@@ -49,20 +38,7 @@ HELP = (
 
 
 def _cfg() -> Config:
-    return Config(
-        team_id="T0000000000",
-        channel_id=CH,
-        app_id="A0000000000",
-        bot_id="B0000000000",
-        webhook_bot_ids=(),
-        org="ai-openshell",
-        repos=("openshell", "triagebot"),
-        workflows=MappingProxyType({}),
-        github_client_id="client",
-        reactions=MappingProxyType(REACTIONS),
-        db_path=":memory:",
-        pubsub_subscription="projects/example-project/subscriptions/s",
-    )
+    return make_cfg(channel_id=CH, org="ai-openshell", repos=("openshell", "triagebot"))
 
 
 def _token_set(access: str = NEW_TOKEN) -> TokenSet:
@@ -70,7 +46,6 @@ def _token_set(access: str = NEW_TOKEN) -> TokenSet:
         access_token=access,
         expires_at=START + timedelta(hours=8),
         refresh_token="refresh-secret-value",
-        refresh_expires_at=START + timedelta(days=180),
     )
 
 
@@ -426,7 +401,7 @@ def test_login_is_asked_for_on_every_request(rig):
 
 def test_expired_token_asks_to_relink(rig):
     card = rig.card()
-    rig.store.put_link(Link(USER, "maint", b"encrypted", START + timedelta(days=180)))
+    rig.store.put_link(Link(USER, "maint", b"encrypted"))
     rig.gh.fail["whoami"] = AuthExpired()
 
     ts = rig.mention("accepted", thread_ts=card.ts)

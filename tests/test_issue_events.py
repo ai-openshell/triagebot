@@ -1,13 +1,11 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import json
 import logging
 from datetime import UTC, datetime, timedelta
-from types import MappingProxyType
 
 import pytest
 
-from tests.fakes import FakeSlack
+from tests.fakes import FakeSlack, make_cfg
 from triagebot.config import Config
 from triagebot.events import Envelope
 from triagebot.issue_events import IssueEvents
@@ -20,32 +18,10 @@ CH = "C0000000000"
 USER = "U0000000000"
 KEY = "issue:example#7"
 WAITING = "waiting-for-someone-to-do-something"
-REACTIONS = {
-    "working": ("eyes",),
-    "waiting": (WAITING,),
-    "rerunning": ("rerunning-once", "repeat_one"),
-    "error": ("warning",),
-    "first_pass": ("tada",),
-    "done": ("white_check_mark",),
-    "failed": ("x",),
-}
 
 
 def _cfg() -> Config:
-    return Config(
-        team_id="T0000000000",
-        channel_id=CH,
-        app_id="A0000000000",
-        bot_id="B0000000000",
-        webhook_bot_ids=("B0000000001",),
-        org="example-org",
-        repos=("example",),
-        workflows=MappingProxyType({}),
-        github_client_id="client",
-        reactions=MappingProxyType(REACTIONS),
-        db_path=":memory:",
-        pubsub_subscription="projects/example-project/subscriptions/s",
-    )
+    return make_cfg(channel_id=CH, org="example-org", repos=("example",))
 
 
 class Rig:
@@ -54,7 +30,7 @@ class Rig:
         self.store = Store(str(tmp_path / "db.sqlite"), "T0000000000")
         self.slack = FakeSlack()
         self.presenter = Presenter(self.cfg, self.store, self.slack)
-        self.events = IssueEvents(self.cfg, self.store, self.slack, self.presenter)
+        self.events = IssueEvents(self.cfg, self.store, self.presenter)
 
     def item(self):
         return self.store.get_item(KEY)
@@ -372,23 +348,6 @@ def test_replayed_reset_after_partial_failure(rig):
     assert item.phase == "working"
     assert item.data["triage_id"] == "t2"
     assert rig.color() == BAR_HEX["red"]
-
-
-def test_reaction_lost_on_repost_is_restored_on_replay(rig):
-    rig.events.handle(requested())
-    rig.slack.delete_message(CH, rig.item().ts)
-    event = state_changed("e2", ["state:triage-needed", "area:build"])
-
-    rig.slack.fail_next("add_reaction", RateLimited(5))
-    with pytest.raises(RetryLater):
-        rig.events.handle(event)
-    assert rig.item().data["reaction_pending"] is True
-    rig.events.handle(event)
-
-    item = rig.item()
-    assert len(rig.calls("post")) == 2
-    assert rig.bot_reactions() == {"eyes"}
-    assert "reaction_pending" not in item.data
 
 
 def test_deleted_card_is_reposted(rig):

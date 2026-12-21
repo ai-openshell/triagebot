@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """SQLite persistence: Slack items, processed events, account links, pending triage."""
 
@@ -33,7 +32,6 @@ CREATE TABLE IF NOT EXISTS links (
     slack_user TEXT NOT NULL,
     github_login TEXT NOT NULL,
     refresh_token_enc BLOB NOT NULL,
-    refresh_expires_at TEXT NOT NULL,
     PRIMARY KEY (team_id, slack_user)
 );
 CREATE TABLE IF NOT EXISTS pending (
@@ -70,7 +68,6 @@ class Link:
     slack_user: str
     github_login: str
     refresh_token_enc: bytes
-    refresh_expires_at: datetime
 
 
 @dataclass
@@ -182,31 +179,29 @@ class Store:
         return row is not None
 
     def put_link(self, link: Link) -> None:
-        expires = _to_text(link.refresh_expires_at)
         with self._lock, self._db:
             self._db.execute(
                 "INSERT OR REPLACE INTO links "
-                "(team_id, slack_user, github_login, refresh_token_enc, refresh_expires_at) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "(team_id, slack_user, github_login, refresh_token_enc) "
+                "VALUES (?, ?, ?, ?)",
                 (
                     self._team,
                     link.slack_user,
                     link.github_login,
                     link.refresh_token_enc,
-                    expires,
                 ),
             )
 
     def get_link(self, slack_user: str) -> Link | None:
         with self._lock:
             row = self._db.execute(
-                "SELECT slack_user, github_login, refresh_token_enc, refresh_expires_at "
+                "SELECT slack_user, github_login, refresh_token_enc "
                 "FROM links WHERE team_id = ? AND slack_user = ?",
                 (self._team, slack_user),
             ).fetchone()
         if row is None:
             return None
-        return Link(row[0], row[1], bytes(row[2]), _from_text(row[3]))
+        return Link(row[0], row[1], bytes(row[2]))
 
     def delete_link(self, slack_user: str) -> None:
         with self._lock, self._db:

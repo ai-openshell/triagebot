@@ -1,11 +1,9 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Turns `run.*` queue events into Slack actions."""
 
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-from triagebot.audit import audit
 from triagebot.config import Config, configured_repo
 from triagebot.events import Envelope
 from triagebot.finder import find_message
@@ -23,9 +21,6 @@ _VERDICT_PHASE = {
     Envelope.AnalysisResult.NO_RERUN: "failed",
     Envelope.AnalysisResult.ERROR: "error",
 }
-# Event IDs whose thread reply was posted, so a redelivered event does not
-# reply twice.
-_REPLIED = "replied_events"
 
 
 def _key(run_id: int) -> str:
@@ -33,13 +28,7 @@ def _key(run_id: int) -> str:
 
 
 def _older_than_window(sent_at: str, now: datetime) -> bool:
-    try:
-        sent = datetime.fromisoformat(sent_at)
-    except ValueError:
-        return True
-    if sent.tzinfo is None:
-        return True
-    return now - sent >= _FIND_WINDOW
+    return now - datetime.fromisoformat(sent_at) >= _FIND_WINDOW
 
 
 class RunEvents:
@@ -59,7 +48,7 @@ class RunEvents:
         self._bot_apps: dict[str, str | None] = {}
 
     def _audit(self, action: str, env: Envelope) -> None:
-        audit(action, user=None, channel=self._cfg.channel_id, correlation_id=env.id)
+        self._presenter.audit_event(action, env.id)
 
     def handle(self, env: Envelope) -> None:
         kind = env.WhichOneof("payload")
@@ -69,25 +58,14 @@ class RunEvents:
             self._analysis_started(env)
         elif kind == "run_analysis_result":
             self._analysis_result(env)
-        elif kind == "run_rerun_started":
-            self._rerun_started(env)
         else:
-            raise ValueError(f"not a run event: {kind}")
+            self._rerun_started(env)
 
     def _item(self, run_id: int, env: Envelope) -> Item | None:
         item = self._store.get_item(_key(run_id))
         if item is None:
             self._audit("ignored_unknown_item", env)
         return item
-
-    def _reply_once(self, item: Item, env: Envelope, text: str) -> None:
-        replied = item.data.get(_REPLIED) or []
-        if env.id in replied:
-            return
-        self._presenter.reply(item, text)
-        item.data[_REPLIED] = [*replied, env.id]
-        self._store.put_item(item)
-        self._audit("replied", env)
 
     def _release(self, item: Item) -> None:
         """End the hold a failure notice is posted with and add its reaction.
@@ -218,7 +196,9 @@ class RunEvents:
             url=p.url,
             bar=word,
         )
-        self._reply_once(item, env, f"Attempt {p.attempt} {word}: {link(p.url, 'run')}")
+        self._presenter.reply_once(
+            item, env.id, f"Attempt {p.attempt} {word}: {link(p.url, 'run')}"
+        )
         # A failed rerun ends the run at once; a later analysis event may
         # still move it on.
         was_minimized = item.minimized
@@ -244,7 +224,9 @@ class RunEvents:
         item = self._item(p.run_id, env)
         if item is None:
             return
-        self._reply_once(item, env, markdown_reply("Failure analysis", p.markdown))
+        self._presenter.reply_once(
+            item, env.id, markdown_reply("Failure analysis", p.markdown)
+        )
         self._set_phase(item, phase)
 
     def _rerun_started(self, env: Envelope) -> None:
@@ -254,7 +236,7 @@ class RunEvents:
             return
         item.data["bar"] = "rerunning"
         self._refresh(item)
-        self._reply_once(
-            item, env, f"Rerun started: {link(p.url, f'attempt {p.new_attempt}')}"
+        self._presenter.reply_once(
+            item, env.id, f"Rerun started: {link(p.url, f'attempt {p.new_attempt}')}"
         )
         self._release(item)

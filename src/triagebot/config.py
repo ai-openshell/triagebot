@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Reviewed YAML configuration read by every module of the bot."""
 
@@ -28,7 +27,6 @@ _REQUIRED = (
     "channel_id",
     "app_id",
     "bot_id",
-    "webhook_bot_ids",
     "org",
     "repos",
     "workflows",
@@ -51,7 +49,6 @@ class Config:
     channel_id: str
     app_id: str
     bot_id: str
-    webhook_bot_ids: tuple[str, ...]
     org: str
     repos: tuple[str, ...]  # short names, first is the default
     workflows: Mapping[str, WorkflowConfig]
@@ -137,7 +134,6 @@ def load(path: str) -> Config:
         channel_id=_string(data["channel_id"], "channel_id"),
         app_id=_string(data["app_id"], "app_id"),
         bot_id=_string(data["bot_id"], "bot_id"),
-        webhook_bot_ids=_strings(data["webhook_bot_ids"], "webhook_bot_ids"),
         org=_string(data["org"], "org"),
         repos=repos,
         workflows=MappingProxyType(workflows),

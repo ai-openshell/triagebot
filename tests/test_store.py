@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -68,7 +67,7 @@ def test_team_isolation(tmp_path):
     assert b.get_item("issue:example/repo#1") is None
     assert a.claim_event("Ev1") is True
     assert b.claim_event("Ev1") is True
-    a.put_link(Link("U0000000000", "octocat", b"tok", datetime(2030, 1, 1, tzinfo=UTC)))
+    a.put_link(Link("U0000000000", "octocat", b"tok"))
     assert b.get_link("U0000000000") is None
     a.add_pending(
         PendingTriage("k", "C0000000000", "1.1", datetime(2020, 1, 1, tzinfo=UTC))
@@ -79,12 +78,10 @@ def test_team_isolation(tmp_path):
 def test_link_roundtrip_and_delete(tmp_path):
     store = Store(db(tmp_path), TEAM_A)
     assert store.get_link("U0000000000") is None
-    link = Link(
-        "U0000000000", "octocat", b"\x00\x01enc", datetime(2030, 1, 1, tzinfo=UTC)
-    )
+    link = Link("U0000000000", "octocat", b"\x00\x01enc")
     store.put_link(link)
     assert store.get_link("U0000000000") == link
-    link2 = Link("U0000000000", "hubot", b"new", datetime(2031, 1, 1, tzinfo=UTC))
+    link2 = Link("U0000000000", "hubot", b"new")
     store.put_link(link2)
     assert store.get_link("U0000000000") == link2
     store.delete_link("U0000000000")
@@ -136,8 +133,6 @@ def test_naive_datetimes_rejected(tmp_path):
     with pytest.raises(ValueError):
         store.add_pending(PendingTriage("k", "C0000000000", "1.1", naive))
     with pytest.raises(ValueError):
-        store.put_link(Link("U0000000000", "octocat", b"x", naive))
-    with pytest.raises(ValueError):
         store.due_pending(naive)
 
 
@@ -184,7 +179,7 @@ def test_delete_and_clear_respect_team(tmp_path):
     a = Store(path, TEAM_A)
     b = Store(path, TEAM_B)
     when = datetime(2020, 1, 1, tzinfo=UTC)
-    a.put_link(Link("U0000000000", "octocat", b"tok", when))
+    a.put_link(Link("U0000000000", "octocat", b"tok"))
     a.add_pending(PendingTriage("k", "C0000000000", "1.1", when))
     b.delete_link("U0000000000")
     b.clear_pending("k")

@@ -1,9 +1,9 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Decoding and validation of queue events."""
 
 import re
 from datetime import datetime
+from typing import cast
 
 from google.protobuf import json_format
 
@@ -94,8 +94,5 @@ def decode(data: bytes) -> Envelope:
 
 
 def event_type(env: Envelope) -> str:
-    """Dotted event name, e.g. `issue.triage_requested`."""
-    kind = env.WhichOneof("payload")
-    if kind is None:
-        raise InvalidEvent("no payload set")
-    return kind.replace("_", ".", 1)
+    """Dotted event name of a decoded event, e.g. `issue.triage_requested`."""
+    return cast(str, env.WhichOneof("payload")).replace("_", ".", 1)

@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Parse what a person typed after mentioning TriageBot."""
 
@@ -6,7 +5,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from triagebot.config import Config
+from triagebot.config import Config, configured_repo
 from triagebot.store import Item
 
 _MENTION = re.compile(r"^\s*<@[^>]*>")
@@ -55,13 +54,6 @@ def _number(digits: str) -> int | None:
     return n if n > 0 else None
 
 
-def _repo(name: str, cfg: Config) -> str | None:
-    for repo in cfg.repos:
-        if repo.casefold() == name:
-            return repo
-    return None
-
-
 def _ref(arg: str, cfg: Config) -> IssueRef | str:
     """An IssueRef, or the error text."""
     # Slack wraps links as <url> or <url|label>.
@@ -71,7 +63,7 @@ def _ref(arg: str, cfg: Config) -> IssueRef | str:
         n = _number(m[1])
         return IssueRef(cfg.repos[0], n) if n else ERR_NUMBER
     if m := _REPO_NUMBER.fullmatch(arg):
-        repo, n = _repo(m[1], cfg), _number(m[2])
+        repo, n = configured_repo(cfg, m[1]), _number(m[2])
         if repo is None:
             return f"`{m[1]}` isn't a configured repository."
         return IssueRef(repo, n) if n else ERR_NUMBER
@@ -79,7 +71,7 @@ def _ref(arg: str, cfg: Config) -> IssueRef | str:
         org, name, kind, digits = m.groups()
         if org != cfg.org.casefold():
             return f"`{org}` isn't this bot's GitHub organization."
-        repo = _repo(name, cfg)
+        repo = configured_repo(cfg, name)
         if repo is None:
             return f"`{name}` isn't a configured repository."
         if kind == "pull":

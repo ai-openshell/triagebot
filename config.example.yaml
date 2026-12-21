@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
 # Slack workspace (team) ID.
@@ -9,9 +8,6 @@ channel_id: C0000000000
 app_id: A0000000000
 # Slack bot ID of this bot.
 bot_id: B0000000000
-# Bot IDs of incoming webhooks whose top-level messages a "find" workflow may
-# adopt as its run notice, with no bots.info lookup.
-webhook_bot_ids: [B0000000001]
 # GitHub organization that owns the repositories.
 org: ai-openshell
 # Repository short names; the first is the default.

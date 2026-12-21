@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Keeps an item's Slack message in step with its stored state."""
 
@@ -19,10 +18,12 @@ from triagebot.status import (
 from triagebot.store import Item, Store
 
 BOT = "bot"
-# Item.data flags: a posted message still lacks the bot's status reaction;
-# the bot holds off reactions until resume_control (post(react=False)).
-PENDING = "reaction_pending"
+# Item.data flag: the bot holds off reactions until resume_control
+# (post(react=False)).
 HELD = "reactions_held"
+# Item.data key: event IDs whose thread reply was posted, so a redelivered
+# event does not reply twice.
+_REPLIED = "replied_events"
 
 
 class RetryLater(Exception):
@@ -73,27 +74,25 @@ class Presenter:
         if not react:
             item.data[HELD] = True
         item.ts = _call(self._slack.post, item.channel, self.render(item))
-        reacting = self._reacting(item)
-        if reacting:
-            # Stored with the new ts so a redelivery re-adds a reaction lost
-            # to a failure below.
-            item.data[PENDING] = True
         self._store.put_item(item)
-        if reacting:
+        if self._reacting(item):
             _call(
                 self._slack.add_reaction, item.channel, item.ts, self._emoji(item.phase)
             )
-            item.data.pop(PENDING, None)
-            self._store.put_item(item)
 
-    def _settle(self, item: Item) -> None:
-        """Add the current reaction if a previous post could not."""
-        if not item.data.get(PENDING):
+    def audit_event(self, action: str, event_id: str) -> None:
+        """Audit a queue event's outcome in the bot's channel."""
+        audit(action, user=None, channel=self._cfg.channel_id, correlation_id=event_id)
+
+    def reply_once(self, item: Item, event_id: str, text: str) -> None:
+        """Reply in the item's thread unless this event already did."""
+        replied = item.data.get(_REPLIED) or []
+        if event_id in replied:
             return
-        if self._reacting(item):
-            self._react(item, add=self._emoji(item.phase), remove=None)
-        item.data.pop(PENDING, None)
+        self.reply(item, text)
+        item.data[_REPLIED] = [*replied, event_id]
         self._store.put_item(item)
+        self.audit_event("replied", event_id)
 
     def reply(self, item: Item, text: str, *, broadcast: bool = False) -> str | None:
         """Reply in the item's thread. Returns None if an unowned thread is gone."""
@@ -109,7 +108,6 @@ class Presenter:
             ts = _call(
                 self._slack.reply, item.channel, item.ts, text, broadcast=broadcast
             )
-        self._settle(item)
         return ts
 
     def _gone(self, item: Item) -> None:
@@ -135,7 +133,6 @@ class Presenter:
         if phase in TERMINAL and item.owned and not item.minimized:
             item.minimized = True
             self.refresh(item)
-        self._settle(item)
         self._store.put_item(item)
 
     def refresh(self, item: Item) -> None:
@@ -146,7 +143,6 @@ class Presenter:
             _call(self._slack.update, item.channel, item.ts, msg)
         except MessageGone:
             self.post(item)
-        self._settle(item)
         self._store.put_item(item)
 
     def restore(self, item: Item) -> None:
@@ -161,7 +157,6 @@ class Presenter:
             return
         was_reacting = self._reacting(item)
         item.controller = user
-        item.data.pop(PENDING, None)
         # Stored before any Slack call, so a failed call never leaves the
         # store saying the bot is in control.
         self._store.put_item(item)
@@ -175,5 +170,4 @@ class Presenter:
         item.controller = BOT
         item.data.pop(HELD, None)
         self._react(item, add=self._emoji(item.phase), remove=None)
-        item.data.pop(PENDING, None)
         self._store.put_item(item)

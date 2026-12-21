@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Per-maintainer GitHub user tokens: refresh tokens encrypted at rest, access tokens in memory."""
 
@@ -72,6 +71,5 @@ class Tokens:
                 slack_user=slack_user,
                 github_login=login,
                 refresh_token_enc=self._fernet.encrypt(ts.refresh_token.encode()),
-                refresh_expires_at=ts.refresh_expires_at,
             )
         )
