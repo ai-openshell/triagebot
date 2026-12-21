@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# TriageBot tasks. Run `mise tasks` to list them.
+
+min_version = { soft = "2026.9.9" }
+
+# Python is pinned once, in .python-version, which both uv and mise read.
+[settings]
+idiomatic_version_file_enable_tools = ["python"]
+
+[tools]
+buf = "1.72.0"
+uv = "0.10.12"
+
+[tasks.sync]
+description = "Install the package and its development dependencies"
+run = "uv sync --frozen --group dev"
+
+[tasks.check]
+description = "Run lint and format checks"
+depends = ["sync"]
+run = """
+uv run --frozen ruff check .
+uv run --frozen ruff format --check .
+"""
+
+[tasks.test]
+description = "Run unit tests"
+depends = ["sync"]
+run = "uv run --frozen pytest"
