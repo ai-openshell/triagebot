@@ -13,7 +13,7 @@ uv = "0.10.12"
 
 [tasks.sync]
 description = "Install the package and its development dependencies"
-run = "uv sync --frozen --group dev"
+run = "uv sync --locked --group dev"
 
 [tasks.check]
 description = "Run lint and format checks"

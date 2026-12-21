@@ -4,5 +4,6 @@
 
 # CI and the scripts it runs need an infra review.
 /.github/ @ai-openshell/infra
+/mise.toml @ai-openshell/infra
 
 /MAINTAINERS.md @ai-openshell/maintainers
