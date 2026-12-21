@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Slack app manifest for TriageBot. Paste it into "Create app from manifest".
+# While prototyping, the live app may hold broader scopes; once the prototype is
+# done, apply this manifest to the live app to trim it to the scopes below.
+#
+# The Socket Mode app-level token (scope `connections:write`) is not part of a
+# manifest: create it under Basic Information > App-Level Tokens.
+display_information:
+  name: TriageBot
+  description: Shows OpenShell issue and release triage in a channel.
+features:
+  bot_user:
+    display_name: TriageBot
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - channels:history
+      - chat:write
+      - reactions:read
+      - reactions:write
+      - users:read
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+      - reaction_added
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false
