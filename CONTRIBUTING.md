@@ -24,7 +24,9 @@ virtual environment. `mise tasks` lists every task. The ones you need most:
   `<type>(<scope>): <description>`.
 - Sign off every commit (`git commit --signoff`) for the [Developer Certificate
   of Origin](https://developercertificate.org/).
-- Every change goes through a pull request and the required `OpenShell / Maintainer Approval` check.
+- Every change goes through a pull request. The `OpenShell / Maintainer Approval`
+  check runs on every PR; it becomes required once it is enabled in the org's
+  infrastructure config.
 - A maintainer listed in [MAINTAINERS.md](MAINTAINERS.md) can approve a PR.
 - New files need only the license line `SPDX-License-Identifier: Apache-2.0`
   in a comment. Keep the existing headers as they are.
