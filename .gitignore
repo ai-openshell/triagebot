@@ -1,0 +1,115 @@
+# =============================================================================
+# Python
+# =============================================================================
+
+# Byte-compiled files
+__pycache__/
+*.py[cod]
+
+# Packaging
+build/
+dist/
+*.egg-info/
+
+# Virtual environments (.python-version is tracked)
+.venv/
+venv/
+
+# Test and coverage output
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Linters and type checkers
+.ruff_cache/
+.mypy_cache/
+
+# =============================================================================
+# Secrets and local configuration
+# =============================================================================
+
+# Environment files
+.env
+.env.*
+!.env.example
+*.local
+mise.local.toml
+
+# Credentials (never commit)
+*.pem
+*.key
+*.crt
+secrets/
+credentials/
+kubeconfig
+
+# =============================================================================
+# Local data and scratch
+# =============================================================================
+
+# SQLite databases written by the bot and the dev tool
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite3
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Git worktrees
+.worktrees/
+
+# =============================================================================
+# Agent tooling
+# =============================================================================
+
+.claude/
+.codex/
+.opencode/
+.opencode-memory.md
+.pi/
+.superpowers/
+/docs/superpowers/
+
+# =============================================================================
+# IDE / Editor
+# =============================================================================
+
+# VSCode
+.vscode/
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# JetBrains
+.idea/
+*.iml
+
+# Vim and Emacs
+*.swp
+*.swo
+*~
+\#*\#
+.\#*
+
+# =============================================================================
+# OS
+# =============================================================================
+
+# macOS
+.DS_Store
+._*
+
+# Windows
+Thumbs.db
+Desktop.ini
