@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Slack workspace (team) ID.
+team_id: T0000000000
+# Channel the bot watches and posts in.
+channel_id: C0000000000
+# Slack app ID of this bot.
+app_id: A0000000000
+# Slack bot ID of this bot.
+bot_id: B0000000000
+# Bot IDs of incoming webhooks whose top-level messages a "find" workflow may
+# adopt as its run notice, with no bots.info lookup.
+webhook_bot_ids: [B0000000001]
+# GitHub organization that owns the repositories.
+org: ai-openshell
+# Repository short names; the first is the default.
+repos: [openshell]
+# Workflows by name. Each key must equal the `workflow` field the factory
+# publishes in run events. mentions are Slack mention strings, added to failure
+# notices TriageBot posts.
+workflows:
+  # mode "find": the incoming webhook posts the attempt-1 notice and TriageBot
+  # adopts it as the run's thread. TriageBot can't edit it, so it has no color
+  # bar and is never minimized.
+  release-prerelease:
+    mode: find
+    mentions: []
+  # mode "post": TriageBot posts the run's notices itself.
+  Release:
+    mode: post
+    mentions: []
+# GitHub App client ID used for device-flow login.
+github_client_id: Iv0000000000
+# Optional: emoji names per status; the first is added, all are recognized.
+# reactions:
+#   working: [eyes]
+# Path of the SQLite database file.
+db_path: /data/triagebot.db
+# Pub/Sub subscription, projects/<project>/subscriptions/<name>.
+pubsub_subscription: projects/example-project/subscriptions/triagebot
