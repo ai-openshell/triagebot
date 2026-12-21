@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
 [build-system]
@@ -13,28 +12,15 @@ license = "Apache-2.0"
 readme = "README.md"
 authors = [{ name = "NVIDIA Inc." }]
 requires-python = ">=3.12"
-dependencies = [
-    "slack-bolt>=1.18",
-    "google-cloud-pubsub>=2.21",
-    "protobuf>=6.31.1",
-    "httpx>=0.27",
-    "cryptography>=43",
-    "PyYAML>=6.0",
-]
+dependencies = []
 
 [project.urls]
 source = "https://github.com/ai-openshell/triagebot"
 
-[project.scripts]
-triagebot = "triagebot.app:main"
-triagebot-dev = "triagebot.dev:main"
-
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",
-    "respx>=0.21",
     "ruff>=0.4",
-    "grpcio-tools>=1.60",
 ]
 
 # mise pins uv exactly (mise.toml); this rejects older versions when uv is
@@ -42,26 +28,9 @@ dev = [
 [tool.uv]
 required-version = ">=0.10"
 
-[tool.setuptools]
-package-dir = { "" = "src" }
-
-[tool.setuptools.packages.find]
-where = ["src"]
-include = ["triagebot*"]
-namespaces = false
-
-[tool.ruff]
-target-version = "py312"
-line-length = 88
-exclude = ["src/triagebot/gen"]
-
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "C4", "UP", "SIM", "RUF"]
 ignore = ["E501"]
 
-[tool.ruff.lint.isort]
-known-first-party = ["triagebot"]
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-v --tb=short"

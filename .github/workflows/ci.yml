@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
 name: ci
@@ -30,9 +29,8 @@ jobs:
         uses: ai-openshell/workflows/spdx-check@0b051efd25c3f7319634fed863d2e03e1bd55d7b
         with:
           include: >-
-            *.py *.pyi *.sh *.toml *.yml *.yaml *.json
+            *.py *.pyi *.sh *.toml *.yml *.yaml
             Dockerfile* */Dockerfile*
-          exclude: src/triagebot/gen/*
 
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
 

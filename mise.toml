@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
 # TriageBot tasks. Run `mise tasks` to list them.
@@ -10,7 +9,6 @@ min_version = { soft = "2026.9.9" }
 idiomatic_version_file_enable_tools = ["python"]
 
 [tools]
-buf = "1.72.0"
 uv = "0.10.12"
 
 [tasks.sync]
