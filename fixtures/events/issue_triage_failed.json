@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "6f1c2a10-0004-4a00-8000-000000000004",
+  "ordering_key": "issue:openshell#6767",
+  "sent_at": "2026-12-21T12:06:00Z",
+  "issue_triage_failed": {
+    "issue": {"repo": "openshell", "number": 6767},
+    "triage_id": "triage-6767-1",
+    "markdown": "Triage did not complete: the analysis timed out."
+  }
+}

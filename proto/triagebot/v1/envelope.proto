@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+package triagebot.v1;
+
+message Envelope {
+  message IssueRef { string repo = 1; int64 number = 2; }
+  message TriageRequested {
+    IssueRef issue = 1; string triage_id = 2; string title = 3; string author = 4;
+    repeated string labels = 5; string body_excerpt = 6; string url = 7;
+  }
+  message TriageText { IssueRef issue = 1; string triage_id = 2; string markdown = 3; }
+  message StateChanged { IssueRef issue = 1; repeated string labels = 2; string state = 3; string actor = 4; }
+  message RunOutcome {
+    string repo = 1; string workflow = 2; int64 run_id = 3; int32 attempt = 4;
+    string tag = 5; repeated string failed_jobs = 6; string url = 7;
+  }
+  message AnalysisStarted { int64 run_id = 1; int32 attempt = 2; }
+  message AnalysisResult {
+    enum Verdict { VERDICT_UNSPECIFIED = 0; RERUN = 1; NO_RERUN = 2; ERROR = 3; }
+    int64 run_id = 1; int32 attempt = 2; Verdict verdict = 3; string markdown = 4;
+  }
+  message RerunStarted { int64 run_id = 1; int32 new_attempt = 2; string url = 3; }
+
+  int32 schema_version = 1;
+  string id = 2;
+  string ordering_key = 3;
+  string sent_at = 4;  // RFC 3339
+  oneof payload {
+    TriageRequested issue_triage_requested = 10;
+    TriageText issue_contributor_context = 11;
+    TriageText issue_triage_report = 12;
+    TriageText issue_triage_failed = 13;
+    StateChanged issue_state_changed = 14;
+    RunOutcome run_failed = 20;
+    RunOutcome run_succeeded = 21;
+    AnalysisStarted run_analysis_started = 22;
+    AnalysisResult run_analysis_result = 23;
+    RerunStarted run_rerun_started = 24;
+  }
+}

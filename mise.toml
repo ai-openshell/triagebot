@@ -9,15 +9,31 @@ min_version = { soft = "2026.9.9" }
 idiomatic_version_file_enable_tools = ["python"]
 
 [tools]
+buf = "1.72.0"
 uv = "0.10.12"
 
 [tasks.sync]
 description = "Install the package and its development dependencies"
 run = "uv sync --locked --group dev"
 
+[tasks."proto:gen"]
+description = "Regenerate the Python protobuf code"
+depends = ["sync"]
+run = "uv run --frozen python -m grpc_tools.protoc -Iproto --python_out=src/triagebot/gen --pyi_out=src/triagebot/gen proto/triagebot/v1/envelope.proto"
+
+# `buf breaking --against '.git#branch=main'` is added once `main` has the proto.
+[tasks."proto:check"]
+description = "Lint the schema and verify the generated code is current"
+depends = ["sync"]
+run = """
+buf lint
+mise run proto:gen
+test -z "$(git status --porcelain src/triagebot/gen)" || { git status --porcelain src/triagebot/gen; echo "generated code is out of date: run mise run proto:gen" >&2; exit 1; }
+"""
+
 [tasks.check]
 description = "Run lint and format checks"
-depends = ["sync"]
+depends = ["sync", "proto:check"]
 run = """
 uv run --frozen ruff check .
 uv run --frozen ruff format --check .

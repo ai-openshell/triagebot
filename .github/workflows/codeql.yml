@@ -30,12 +30,15 @@ jobs:
         with:
           persist-credentials: false
 
-      # Python needs no build.
+      # Python needs no build. The generated code is left out.
       - name: Initialize CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: python
           build-mode: none
+          config: |
+            paths-ignore:
+              - src/triagebot/gen
 
       - name: Analyze
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
