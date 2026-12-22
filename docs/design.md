@@ -101,7 +101,7 @@ TriageBot stores item → `ts` (an item is `repo#issue` or a run ID), processed 
 - **One topic, `triagebot-events`.** Factory workflows publish; only TriageBot's subscription reads. IAM enforces both.
 - **Schema:** protobuf, attached to the topic as a Pub/Sub schema, so Pub/Sub rejects non-conforming messages. JSON encoding. One top-level `Envelope` with a `oneof` payload. `buf` lint and breaking-change checks.
 - **The schema lives in `triagebot`**: it is TriageBot's API. The factory imports it.
-- **Delivery:** at least once; TriageBot skips processed event IDs. Events for one item share an ordering key. Undelivered messages wait up to 7 days. An event that Slack rate-limits is retried in place for up to 10 minutes, holding back later events for its item. If Slack accepts a post but its answer is lost, the redelivered event posts it again: a card or reply can appear twice.
+- **Delivery:** at least once; TriageBot skips processed event IDs. Events for one item share an ordering key. Undelivered messages wait up to 7 days. An event that Slack rate-limits is retried in place for up to 10 minutes, holding back later events for its item. If Slack accepts a post but its answer is lost, the redelivered event posts it again: a card or reply can appear twice. A run event about an attempt older than the latest one with a stored outcome changes no status; a late analysis result is still posted in the thread.
 - **Content:** agents supply facts and size-limited Markdown. TriageBot formats each type with its own template and never acts on text content.
 
 **Envelope:** `schema_version`, `id`, `type` (the `oneof` case), `ordering_key`, `sent_at`, `payload`. Every issue payload includes `repo`.

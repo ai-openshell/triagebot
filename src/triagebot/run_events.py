@@ -89,6 +89,15 @@ class RunEvents:
         self._presenter.refresh(item)
         self._store.put_item(item)
 
+    def _superseded(self, item: Item, attempt: int, env: Envelope) -> bool:
+        """True for an event about an attempt older than the one whose outcome
+        is stored. Publishers differ, so such events can arrive late, and must
+        not move the notice back."""
+        if (attempt or 1) >= item.data.get("attempt", 1):
+            return False
+        self._audit("ignored_superseded_attempt", env)
+        return True
+
     # run.failed / run.succeeded
 
     def _outcome(self, env: Envelope, kind: str) -> None:
@@ -189,7 +198,7 @@ class RunEvents:
         self, env: Envelope, p: Envelope.RunOutcome, passed: bool
     ) -> None:
         item = self._item(p.run_id, env)
-        if item is None:
+        if item is None or self._superseded(item, p.attempt, env):
             return
         word = "passed" if passed else "failed"
         # Update first, so a repost (the notice was deleted) shows the new state.
@@ -214,8 +223,9 @@ class RunEvents:
     # run.analysis_started / run.analysis_result / run.rerun_started
 
     def _analysis_started(self, env: Envelope) -> None:
-        item = self._item(env.run_analysis_started.run_id, env)
-        if item is None:
+        p = env.run_analysis_started
+        item = self._item(p.run_id, env)
+        if item is None or self._superseded(item, p.attempt, env):
             return
         self._set_phase(item, "working")
 
@@ -231,12 +241,15 @@ class RunEvents:
         self._presenter.reply_once(
             item, env.id, markdown_reply("Failure analysis", p.markdown)
         )
-        self._set_phase(item, phase)
+        # A late analysis is still reported, but changes no status.
+        if not self._superseded(item, p.attempt, env):
+            self._set_phase(item, phase)
 
     def _rerun_started(self, env: Envelope) -> None:
         p = env.run_rerun_started
         item = self._item(p.run_id, env)
-        if item is None:
+        # The attempt it starts already has its outcome stored.
+        if item is None or self._superseded(item, p.new_attempt - 1, env):
             return
         item.data["bar"] = "rerunning"
         self._refresh(item)

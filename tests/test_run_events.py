@@ -111,20 +111,22 @@ def succeeded(eid: str = "e1", attempt: int = 1, **kw) -> Envelope:
     return outcome("run_succeeded", eid, attempt, **kw)
 
 
-def started(eid: str, run_id: int = RUN) -> Envelope:
+def started(eid: str, run_id: int = RUN, attempt: int = 1) -> Envelope:
     return Envelope(
         schema_version=1,
         id=eid,
-        run_analysis_started=Envelope.AnalysisStarted(run_id=run_id, attempt=1),
+        run_analysis_started=Envelope.AnalysisStarted(run_id=run_id, attempt=attempt),
     )
 
 
-def result(eid: str, verdict, markdown: str = "Flaky network") -> Envelope:
+def result(
+    eid: str, verdict, markdown: str = "Flaky network", attempt: int = 1
+) -> Envelope:
     return Envelope(
         schema_version=1,
         id=eid,
         run_analysis_result=Envelope.AnalysisResult(
-            run_id=RUN, attempt=1, verdict=verdict, markdown=markdown
+            run_id=RUN, attempt=attempt, verdict=verdict, markdown=markdown
         ),
     )
 
@@ -340,9 +342,9 @@ def test_failed_rerun_then_no_rerun_verdict_sets_failed(rig):
     assert rig.item().phase == "failed"
     assert rig.bot_reactions() == {"x"}
 
-    rig.events.handle(started("e6"))
+    rig.events.handle(started("e6", attempt=2))
     assert rig.bot_reactions() == {"eyes"}
-    rig.events.handle(result("e7", Verdict.NO_RERUN))
+    rig.events.handle(result("e7", Verdict.NO_RERUN, attempt=2))
 
     item = rig.item()
     assert item.phase == "failed"
@@ -725,3 +727,64 @@ def test_notice_stored_under_an_earlier_config_gets_no_follow_up(rig, narrowed, 
         "ignored_retired_item",
         "ignored_retired_item",
     ]
+
+
+def _rerun_passed(rig: Rig) -> None:
+    rig.events.handle(failed())
+    rig.events.handle(succeeded("e2", attempt=2))
+    assert rig.color() == BAR_HEX["green"]
+    assert rig.bot_reactions() == {"white_check_mark"}
+
+
+def _assert_still_passed(rig: Rig) -> None:
+    item = rig.item()
+    assert item.phase == "done"
+    assert item.data["bar"] == "passed"
+    assert item.data["attempt"] == 2
+    assert rig.color() == BAR_HEX["green"]
+    assert rig.bot_reactions() == {"white_check_mark"}
+
+
+def test_late_rerun_started_after_the_rerun_passed_changes_nothing(rig, caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    _rerun_passed(rig)
+    replies = len(rig.replies())
+
+    rig.events.handle(rerun("e3", new_attempt=2))
+
+    _assert_still_passed(rig)
+    assert len(rig.replies()) == replies
+    assert _audits(caplog)[-1]["action"] == "ignored_superseded_attempt"
+
+
+def test_late_analysis_of_the_first_attempt_is_reported_without_status_change(rig):
+    _rerun_passed(rig)
+
+    rig.events.handle(started("e3", attempt=1))
+    rig.events.handle(result("e4", Verdict.RERUN, attempt=1))
+
+    _assert_still_passed(rig)
+    assert rig.replies()[-1].startswith("*Failure analysis*")
+
+
+def test_late_outcome_of_an_older_attempt_is_ignored(rig):
+    rig.events.handle(failed())
+    rig.events.handle(succeeded("e2", attempt=3))
+
+    rig.events.handle(failed("e3", attempt=2))
+
+    item = rig.item()
+    assert item.phase == "done"
+    assert item.data["attempt"] == 3
+    assert rig.color() == BAR_HEX["green"]
+    assert rig.replies()[-1].startswith("Attempt 3 passed")
+
+
+def test_analysis_of_the_failed_rerun_still_moves_it_on(rig):
+    rig.events.handle(failed())
+    rig.events.handle(failed("e2", attempt=2))
+
+    rig.events.handle(started("e3", attempt=2))
+
+    assert rig.item().phase == "working"
+    assert rig.bot_reactions() == {"eyes"}

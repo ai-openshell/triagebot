@@ -114,10 +114,15 @@ class IssueEvents:
             item, env.id, markdown_reply(_TITLES[kind], p.markdown)
         )
 
-        if kind == "issue_triage_report" and item.phase == "working":
-            self._presenter.set_phase(item, "waiting")
-        elif kind == "issue_triage_failed":
+        if kind == "issue_contributor_context":
+            return
+        if kind == "issue_triage_failed":
             self._presenter.set_phase(item, "error")
+        elif item.phase == "working":
+            self._presenter.set_phase(item, "waiting")
+        # The card states the phase. Not conditional on the change above, so
+        # a redelivery after a rate limit still updates it.
+        self._presenter.refresh(item)
 
     def _state_changed(self, env: Envelope, key: str) -> None:
         p = env.issue_state_changed

@@ -373,3 +373,34 @@ def test_rate_limit_raises_retry_later(rig):
 
     assert exc.value.retry_after == 7
     assert rig.item() is None
+
+
+def _card_text(rig: Rig) -> str:
+    return json.dumps(rig.card(), default=list)
+
+
+def test_report_and_failure_update_the_card_status_text(rig):
+    rig.events.handle(requested())
+    assert "triage running" in _card_text(rig)
+
+    rig.events.handle(text_event("issue_triage_report", "e2"))
+    assert "waiting for a maintainer's decision" in _card_text(rig)
+    assert "triage running" not in _card_text(rig)
+
+    rig.events.handle(text_event("issue_triage_failed", "e3"))
+    assert "triage failed" in _card_text(rig)
+    assert "waiting for a maintainer's decision" not in _card_text(rig)
+
+
+def test_report_card_update_is_retried_after_a_rate_limit(rig):
+    rig.events.handle(requested())
+    rig.slack.fail_next("update", RateLimited(5))
+    with pytest.raises(RetryLater):
+        rig.events.handle(text_event("issue_triage_report", "e2"))
+    assert rig.item().phase == "waiting"
+    assert "triage running" in _card_text(rig)
+
+    rig.events.handle(text_event("issue_triage_report", "e2"))
+
+    assert "waiting for a maintainer's decision" in _card_text(rig)
+    assert len(rig.calls("reply")) == 1
