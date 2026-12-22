@@ -77,3 +77,14 @@ jobs:
         run: |
           helm lint --strict deploy/helm/triagebot -f deploy/helm/triagebot/ci/values.yaml
           helm template triagebot deploy/helm/triagebot -f deploy/helm/triagebot/ci/values.yaml >/dev/null
+
+      - name: Chart rejects an empty config
+        run: |
+          for config in '' '--set-json config={}'; do
+            # shellcheck disable=SC2086
+            if helm template triagebot deploy/helm/triagebot \
+              --set image.repository=example.invalid/triagebot ${config} >/dev/null 2>&1; then
+              echo "::error::the chart rendered without a config"
+              exit 1
+            fi
+          done

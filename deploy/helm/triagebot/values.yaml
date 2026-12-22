@@ -26,7 +26,9 @@ config: {}
 # secret values.
 existingSecret: triagebot-secrets
 
-# The volume for the SQLite database, claimed by the StatefulSet.
+# The volume for the SQLite database, claimed by the StatefulSet. Set at
+# install: Kubernetes rejects an upgrade that changes these (see
+# docs/operations.md).
 persistence:
   size: 1Gi
   # Empty uses the cluster's default storage class.

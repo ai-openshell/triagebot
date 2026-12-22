@@ -14,7 +14,7 @@ helm upgrade --install triagebot deploy/helm/triagebot -f <private values file>
 | `config` | The bot's config, rendered to the mounted `config.yaml`. Leave out `db_path`: the chart sets it to a file on the database volume. |
 | `serviceAccount.annotations` | The workload identity binding to the Google service account allowed to pull from the subscription. |
 | `existingSecret` | The name of a Secret you create, with the keys `slack-bot-token`, `slack-app-token`, `github-app-client-secret` and `token-encryption-key`. |
-| `persistence.*` | Size, storage class and access mode of the database volume. |
+| `persistence.*` | Size, storage class and access mode of the database volume. Install-time only; see [Storage](#storage). |
 
 ## Settings
 
@@ -32,6 +32,13 @@ Secrets are environment variables. Each may instead be given as `NAME_FILE`, the
 Losing the `/data` volume loses card, thread and token-link state.
 
 The bot runs as a one-replica StatefulSet, which claims the volume and starts a replacement pod only after the old one is gone. The claim's access mode defaults to `ReadWriteOncePod`, so only one pod can mount the database; the storage class must be a CSI driver that supports that mode. `helm uninstall` leaves the claim, and its data, in place.
+
+## Storage
+
+Kubernetes does not let a StatefulSet's volume claim template change, so `helm upgrade` fails if any `persistence` value differs from the one the release was installed with. Keep those values as installed.
+
+- **To grow the volume,** on a storage class that allows expansion, edit the claim directly (`kubectl edit pvc data-<release>-triagebot-0`, raising `spec.resources.requests.storage`) and leave `persistence.size` in the values file unchanged.
+- **To change the storage class or access mode,** plan a data migration: stop the bot, copy the database file to a volume of the new kind, uninstall the release, delete the old claim, and install again with the new values and the copied data.
 
 ## Pub/Sub
 
