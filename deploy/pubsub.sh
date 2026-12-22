@@ -63,9 +63,9 @@ if exists subscriptions describe "${SUBSCRIPTION}"; then
   have_subscription=1
   expect "subscription ${SUBSCRIPTION} topic" "$(value subscriptions "${SUBSCRIPTION}" topic)" \
     "${TOPIC_PATH}"
-  # Ordering cannot be turned on later.
-  expect "subscription ${SUBSCRIPTION} message ordering" \
-    "$(value subscriptions "${SUBSCRIPTION}" enableMessageOrdering)" True
+  # Ordering cannot be turned on later. gcloud prints a true flag as "True".
+  ordering="$(value subscriptions "${SUBSCRIPTION}" enableMessageOrdering | tr '[:upper:]' '[:lower:]')"
+  expect "subscription ${SUBSCRIPTION} message ordering" "${ordering}" true
 fi
 if exists subscriptions describe "${DEAD_LETTER_SUBSCRIPTION}"; then
   have_dead_letter_subscription=1
