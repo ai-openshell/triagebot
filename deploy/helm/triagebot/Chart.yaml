@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: triagebot
+description: Slack communication service for OpenShell triage
+type: application
+version: 0.0.0
+# The default image tag (image.tag defaults to appVersion when empty).
+appVersion: "0.0.0"

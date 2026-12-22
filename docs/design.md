@@ -49,7 +49,7 @@ TriageBot serves the `ai-openshell` repositories listed in its config, all in #o
   - The incoming webhook posts under its own bot ID, with no `app_id`; `bots.info` maps it to the app. It can reply in a thread given `thread_ts`.
   - The bot user must be invited to each channel; attaching the webhook doesn't add it.
   - Config pins channel IDs: channel names repeat across workspaces.
-- **Repository:** `ai-openshell/triagebot`, public, under the org's rules: changes land by pull request with maintainer approval, DCO sign-off and Apache-2.0 SPDX headers. Deployment values (workspace, channel, app and bot IDs, cloud project, mention targets) and deployment manifests stay out of it.
+- **Repository:** `ai-openshell/triagebot`, public, under the org's rules: changes land by pull request with maintainer approval, DCO sign-off and Apache-2.0 SPDX headers. Deployment values (workspace, channel, app and bot IDs, cloud project, mention targets) and the values file that carries them stay out of it; `deploy/` holds the Helm chart with placeholder defaults.
 - **CNCF Slack.** TriageBot later moves from NVIDIA Slack to CNCF Slack by reconfiguration, not redeployment. It serves one workspace at a time (internal or external data, never both); store keys include the Slack team ID.
 
 ## Approaches

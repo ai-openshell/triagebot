@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "triagebot.fullname" . }}
+  labels:
+    {{- include "triagebot.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- /* The chart mounts the volume at /data, so it sets db_path itself. */}}
+    {{- if not .Values.config }}{{ fail "config is required (see config.example.yaml)" }}{{ end }}
+    {{- merge (dict "db_path" "/data/triagebot.db") .Values.config | toYaml | nindent 4 }}

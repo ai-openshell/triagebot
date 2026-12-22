@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# Placeholder values for `helm lint` and `helm template` in CI.
+image:
+  repository: example.invalid/triagebot
+config:
+  team_id: T0000000000
+  channel_id: C0000000000

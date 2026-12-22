@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# Nothing here names a real workspace, channel, project or cluster. A private
+# values file supplies image.repository, config, and the service account
+# annotation.
+
+image:
+  # Required.
+  repository: ""
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  # Binds workload identity to the Google service account allowed to pull from
+  # the subscription.
+  annotations: {}
+
+# Required. The bot's config, rendered to config.yaml (see config.example.yaml
+# at the repository root), without db_path: the chart sets that to a file on
+# the volume it mounts.
+config: {}
+
+# Name of an existing Secret with the keys slack-bot-token, slack-app-token,
+# github-app-client-secret and token-encryption-key. The chart never holds
+# secret values.
+existingSecret: triagebot-secrets
+
+# The volume for the SQLite database, claimed by the StatefulSet. Set at
+# install: Kubernetes rejects an upgrade that changes these (see
+# docs/operations.md).
+persistence:
+  size: 1Gi
+  # Empty uses the cluster's default storage class.
+  storageClass: ""
+  # ReadWriteOncePod lets one pod mount the volume. It needs a CSI storage
+  # class that supports that mode.
+  accessMode: ReadWriteOncePod
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 512Mi
