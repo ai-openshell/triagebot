@@ -6,4 +6,3 @@ image:
 config:
   team_id: T0000000000
   channel_id: C0000000000
-  db_path: /data/triagebot.db

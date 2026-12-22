@@ -8,4 +8,6 @@ metadata:
     {{- include "triagebot.labels" . | nindent 4 }}
 data:
   config.yaml: |
-    {{- required "config is required (see config.example.yaml)" .Values.config | toYaml | nindent 4 }}
+    {{- /* The chart mounts the volume at /data, so it sets db_path itself. */}}
+    {{- if not .Values.config }}{{ fail "config is required (see config.example.yaml)" }}{{ end }}
+    {{- merge (dict "db_path" "/data/triagebot.db") .Values.config | toYaml | nindent 4 }}

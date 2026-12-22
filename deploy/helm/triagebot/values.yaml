@@ -17,7 +17,8 @@ serviceAccount:
   annotations: {}
 
 # Required. The bot's config, rendered to config.yaml (see config.example.yaml
-# at the repository root). db_path must be under /data.
+# at the repository root), without db_path: the chart sets that to a file on
+# the volume it mounts.
 config: {}
 
 # Name of an existing Secret with the keys slack-bot-token, slack-app-token,

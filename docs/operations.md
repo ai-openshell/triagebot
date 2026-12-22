@@ -11,7 +11,7 @@ helm upgrade --install triagebot deploy/helm/triagebot -f <private values file>
 | Value | Holds |
 |-------|-------|
 | `image.repository`, `image.tag` | The image built from `deploy/Dockerfile`. |
-| `config` | The bot's config, rendered to the mounted `config.yaml`. `db_path` must be under `/data`. |
+| `config` | The bot's config, rendered to the mounted `config.yaml`. Leave out `db_path`: the chart sets it to a file on the database volume. |
 | `serviceAccount.annotations` | The workload identity binding to the Google service account allowed to pull from the subscription. |
 | `existingSecret` | The name of a Secret you create, with the keys `slack-bot-token`, `slack-app-token`, `github-app-client-secret` and `token-encryption-key`. |
 | `persistence.*` | Size, storage class and access mode of the database volume. |
