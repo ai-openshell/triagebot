@@ -147,7 +147,7 @@ def test_whoami(gh):
 
 
 @respx.mock
-def test_maintainers_parses_openshell_table(gh):
+def test_maintainers_reads_openshell_roster(gh):
     route = respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md").respond(
         text=FIXTURE.read_text()
     )
@@ -346,58 +346,6 @@ def test_bad_number_rejected_before_any_request(gh, number):
 
 
 @respx.mock
-def test_maintainers_only_from_first_table(gh):
-    respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md").respond(
-        text=FIXTURE.read_text()
-    )
-    got = gh.maintainers("repo")
-    assert "someone" not in got
-    assert "retired-one" not in got
-    assert got == MAINTAINER_LOGINS
-
-
-@respx.mock
-def test_maintainers_no_table_raises(gh):
-    respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md").respond(
-        text="# Maintainers\n\nThanks [@someone](https://github.com/someone).\n"
-    )
-    with pytest.raises(GitHubError):
-        gh.maintainers("repo")
-
-
-@respx.mock
-def test_maintainers_rejects_invalid_login_shapes(gh):
-    text = (
-        "| Name | GitHub ID |\n| --- | --- |\n"
-        "| A | [@good-one](https://github.com/good-one) |\n"
-        "| B | [@-bad](https://github.com/-bad) |\n"
-        "| C | [@bad-](https://github.com/bad-) |\n"
-        "| D | [@bad--x](https://github.com/bad--x) |\n"
-        "| E | [@a](https://github.com/other) |\n"
-    )
-    respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md").respond(
-        text=text
-    )
-    assert gh.maintainers("repo") == {"good-one"}
-
-
-@respx.mock
-def test_maintainers_reads_only_the_github_id_column_of_a_three_column_table(gh):
-    text = (
-        "| Name | GitHub ID | Company/Organization |\n| --- | --- | --- |\n"
-        "| [@name-cell](https://github.com/name-cell) "
-        "| [@example-one](https://github.com/example-one) "
-        "| [@company-cell](https://github.com/company-cell) |\n"
-        "| B | [@example-two](https://github.com/example-two) | Example |\n"
-        "\nThanks [@someone](https://github.com/someone).\n"
-    )
-    respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md").respond(
-        text=text
-    )
-    assert gh.maintainers("repo") == {"example-one", "example-two"}
-
-
-@respx.mock
 def test_whoami_lowercases_login(gh):
     respx.get(f"{API}/user").respond(json={"login": "Example-Maintainer-2"})
     assert gh.whoami("tok") == "example-maintainer-2"
@@ -479,19 +427,6 @@ def test_poll_401_is_github_error(gh):
 
 
 @respx.mock
-@pytest.mark.parametrize("header", ["|Name|GitHub ID|", "| name | github id |"])
-def test_maintainers_header_spacing_and_case(gh, header):
-    text = (
-        f"{header}\n|---|---|\n"
-        "| A | [@example-maintainer-1](https://github.com/example-maintainer-1) |\n"
-    )
-    respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md").respond(
-        text=text
-    )
-    assert gh.maintainers("repo") == {"example-maintainer-1"}
-
-
-@respx.mock
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
@@ -533,115 +468,15 @@ def test_is_pull_request_404_is_not_found(gh):
 
 
 @respx.mock
-def test_maintainers_column_survives_blank_cells_and_escaped_pipes(gh):
+def test_maintainers_counts_profile_links_and_nothing_else(gh):
     text = (
-        "| Name | GitHub ID | Notes |\n|---|---|---|\n"
-        "|| [@example-one](https://github.com/example-one) ||\n"
-        "| A \\| B | [@example-two](https://github.com/example-two) | x \\| y |\n"
-        "| [@name-cell](https://github.com/name-cell) \\| C | | "
-        "[@notes-cell](https://github.com/notes-cell) |\n"
+        "Ask [@example-one](https://github.com/example-one) or "
+        "[@Example-Two](https://github.com/Example-Two/).\n"
+        "Not these: [@bare], @plain, [@-bad](https://github.com/-bad), "
+        "[@elsewhere](https://example.com/elsewhere), "
+        "[the team](https://github.com/orgs/example-org/teams/maintainers).\n"
     )
     respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md").respond(
         text=text
     )
     assert gh.maintainers("repo") == {"example-one", "example-two"}
-
-
-def _maintainers_from(gh, text):
-    respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md").respond(
-        text=text
-    )
-    return gh.maintainers("repo")
-
-
-@respx.mock
-def test_maintainers_body_rows_without_leading_pipe(gh):
-    text = (
-        "| Name | GitHub ID |\n| --- | --- |\n"
-        "A | [@example-one](https://github.com/example-one) |\n"
-        "B | [@example-two](https://github.com/example-two)\n"
-    )
-    assert _maintainers_from(gh, text) == {"example-one", "example-two"}
-
-
-@respx.mock
-def test_maintainers_table_without_outer_pipes(gh):
-    text = (
-        "  Name | GitHub ID | Notes\n  :--- | :---: | ---:\n"
-        "A | [@example-one](https://github.com/example-one) | x\n"
-        "[@name-cell](https://github.com/name-cell) | "
-        "[@example-two](https://github.com/example-two) | y\n"
-    )
-    assert _maintainers_from(gh, text) == {"example-one", "example-two"}
-
-
-@respx.mock
-def test_maintainers_mixed_piped_and_unpiped_rows_keep_every_maintainer(gh):
-    text = (
-        "Name | GitHub ID |\n|--- | ---\n"
-        "| A | [@example-one](https://github.com/example-one) |\n"
-        "B | [@example-two](https://github.com/example-two) |\n"
-        "| C | [@example-three](https://github.com/example-three)\n"
-        "   D | [@example-four](https://github.com/example-four)\n"
-    )
-    assert _maintainers_from(gh, text) == {
-        "example-one",
-        "example-two",
-        "example-three",
-        "example-four",
-    }
-
-
-@respx.mock
-def test_maintainers_short_row_yields_no_login_from_another_column(gh):
-    text = (
-        "| Name | GitHub ID |\n| --- | --- |\n"
-        "| [@name-cell](https://github.com/name-cell) |\n"
-        "[@also-name](https://github.com/also-name) |\n"
-        "| A | [@example-one](https://github.com/example-one) |\n"
-    )
-    assert _maintainers_from(gh, text) == {"example-one"}
-
-
-@respx.mock
-def test_maintainers_table_ends_at_blank_line_and_prose_is_not_a_table(gh):
-    text = (
-        "Logins go in the A | GitHub ID column, see "
-        "[@someone](https://github.com/someone).\n\n"
-        "| Name | GitHub ID |\n| --- | --- |\n"
-        "| A | [@example-one](https://github.com/example-one) |\n"
-        "\n"
-        "Thanks | [@someone](https://github.com/someone) | too\n"
-        "B | [@other](https://github.com/other)\n"
-    )
-    assert _maintainers_from(gh, text) == {"example-one"}
-
-
-@respx.mock
-@pytest.mark.parametrize(
-    "ending",
-    ["## Emeritus | x", "> B | [@other](https://github.com/other)", "- B | x"],
-)
-def test_maintainers_table_ends_at_another_block(gh, ending):
-    text = (
-        "| Name | GitHub ID |\n| --- | --- |\n"
-        "| A | [@example-one](https://github.com/example-one) |\n"
-        f"{ending}\n"
-        "| B | [@other](https://github.com/other) |\n"
-    )
-    assert _maintainers_from(gh, text) == {"example-one"}
-
-
-@respx.mock
-def test_maintainers_header_needs_a_matching_delimiter_row(gh):
-    text = (
-        "| Name | GitHub ID |\n"
-        "| A | [@other](https://github.com/other) |\n"
-        "\n"
-        "| Name | GitHub ID |\n| --- |\n"
-        "| B | [@other-two](https://github.com/other-two) |\n"
-        "\n"
-        "| Name | GitHub ID |\n| --- | --- |\n"
-        "| C | [@example-one](https://github.com/example-one) |\n"
-    )
-    assert _maintainers_from(gh, text) == {"example-one"}

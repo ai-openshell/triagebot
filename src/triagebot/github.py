@@ -24,17 +24,12 @@ _API_VERSION = "2022-11-28"
 _MAX_INTERVAL = 60
 _TRIAGE_PERMISSIONS = ("triage", "push", "maintain", "admin")
 _REPO_RE = re.compile(r"[A-Za-z0-9._-]+")
-# `[@login](https://github.com/login)` with GitHub's login rules.
+# Same rule as the approval gate in ai-openshell/openshell
+# (tasks/scripts/check_maintainer_approval.py): only a login written as a link
+# to a GitHub profile counts, anywhere in the file.
 _MAINTAINER_RE = re.compile(
-    r"\[@([A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38})\]"
-    r"\(https://github\.com/\1\)",
-    re.IGNORECASE,
+    r"\[@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\]\(https://github\.com/"
 )
-_MAINTAINERS_COLUMN = "github id"
-_CELL_SEPARATOR = re.compile(r"(?<!\\)\|")  # a `\|` is text inside a cell
-_DELIMITER_CELL = re.compile(r":?-+:?")
-# Lines that open another block and so end a table: heading, quote, list, fence.
-_BLOCK_START = re.compile(r"#{1,6}(?:\s|$)|>|[-*+](?:\s|$)|\d{1,9}[.)](?:\s|$)|```|~~~")
 _NO_EXPIRY_MESSAGE = (
     "token response lacks a refresh token or expiration; "
     "enable user-token expiration on the GitHub App"
@@ -109,58 +104,8 @@ def _check_number(number: int) -> None:
         raise ValueError("invalid issue number")
 
 
-def _cells(line: str) -> list[str]:
-    """The cells of a table row; an empty cell keeps its place."""
-    line = line.removeprefix("|")
-    if line.endswith("|") and not line.endswith("\\|"):
-        line = line[:-1]
-    return [c.strip() for c in _CELL_SEPARATOR.split(line)]
-
-
-def _indent(line: str) -> int:
-    return len(line) - len(line.expandtabs(4).lstrip(" "))
-
-
-def _maintainers_column(header: str, delimiter: str) -> int | None:
-    """The `GitHub ID` column if the two lines open such a table, else None.
-
-    As in GitHub-flavored Markdown, a table needs a delimiter row with one
-    cell per header cell, so prose that holds a `|` is not a header.
-    """
-    if _indent(header) > 3 or _indent(delimiter) > 3:
-        return None
-    header, delimiter = header.strip(), delimiter.strip()
-    if _BLOCK_START.match(header) or not (
-        _CELL_SEPARATOR.search(header) and _CELL_SEPARATOR.search(delimiter)
-    ):
-        return None
-    names = [c.lower() for c in _cells(header)]
-    marks = _cells(delimiter)
-    if len(names) != len(marks) or not all(map(_DELIMITER_CELL.fullmatch, marks)):
-        return None
-    if _MAINTAINERS_COLUMN not in names:
-        return None
-    return names.index(_MAINTAINERS_COLUMN)
-
-
 def _maintainer_logins(text: str) -> frozenset[str]:
-    """Logins from the `GitHub ID` column of the first table that has one."""
-    logins: set[str] = set()
-    lines = text.splitlines()
-    column = None
-    for previous, raw in zip(["", *lines], lines, strict=False):
-        line = raw.strip()
-        if column is None:
-            column = _maintainers_column(previous, raw)
-            continue
-        # GitHub would read a line without any `|` as a one-cell row; ending
-        # the table there keeps prose right after it from granting anyone.
-        if not line or _BLOCK_START.match(line) or not _CELL_SEPARATOR.search(line):
-            break  # end of the table
-        cells = _cells(line)
-        if column < len(cells):
-            logins.update(m.lower() for m in _MAINTAINER_RE.findall(cells[column]))
-    return frozenset(logins)
+    return frozenset(m.lower() for m in _MAINTAINER_RE.findall(text))
 
 
 class GitHubClient:

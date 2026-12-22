@@ -130,7 +130,7 @@ Requests are @mentions, so the channel sees who asked: `@TriageBot triage <issue
 3. TriageBot reads their GitHub username and their permissions on each configured repo. It links them only if they can change labels (triage role or higher) on at least one; otherwise it refuses and says why.
 4. TriageBot stores the GitHub App user token (refresh token valid 6 months) and Slack ID → GitHub username.
 
-**Acting:** before each label change, TriageBot checks that the repo is in its config, and that the requester is listed in that repo's `MAINTAINERS.md` on `main` and can change its labels. It asks GitHub each time and refuses if GitHub doesn't answer. It then makes the change with their token, so GitHub records it as theirs. The App requests only `issues: write`. TriageBot adds 👍 to a request it is acting on, then replies in thread naming the change and the maintainer it acted for ("Accepted by @person") and updates the item's reactions. On refusal it adds 👎 and replies with the reason (not linked, not a maintainer of that repo, or no permission).
+**Acting:** before each label change, TriageBot checks that the repo is in its config, and that the requester's GitHub profile is linked in that repo's `MAINTAINERS.md` on `main` and can change its labels. It asks GitHub each time and refuses if GitHub doesn't answer. It then makes the change with their token, so GitHub records it as theirs. The App requests only `issues: write`. TriageBot adds 👍 to a request it is acting on, then replies in thread naming the change and the maintainer it acted for ("Accepted by @person") and updates the item's reactions. On refusal it adds 👎 and replies with the reason (not linked, not a maintainer of that repo, or no permission).
 
 ## Item status
 
