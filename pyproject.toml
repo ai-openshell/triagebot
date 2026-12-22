@@ -50,3 +50,5 @@ ignore = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Test modules import shared doubles as `tests.fakes`.
+pythonpath = ["."]
