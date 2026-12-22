@@ -42,46 +42,68 @@ exists() {
   die "gcloud pubsub $* failed for a reason other than not found"
 }
 
+# Stops unless an existing resource is bound to what this script would create.
+expect() {
+  [[ "$2" == "$3" ]] || die "$1 is '$2', expected '$3'; fix or replace it"
+}
+value() { g "$1" describe "$2" --format="value($3)"; }
+
+TOPIC_PATH="projects/${PROJECT}/topics/${TOPIC}"
+DEAD_LETTER_TOPIC_PATH="projects/${PROJECT}/topics/${DEAD_LETTER_TOPIC}"
+
+# Check everything that exists before changing anything.
+have_topic=0 have_subscription=0 have_dead_letter_subscription=0
+if exists topics describe "${TOPIC}"; then
+  have_topic=1
+  expect "topic ${TOPIC} schema" "$(value topics "${TOPIC}" schemaSettings.schema)" \
+    "projects/${PROJECT}/schemas/${SCHEMA}"
+  expect "topic ${TOPIC} encoding" "$(value topics "${TOPIC}" schemaSettings.encoding)" JSON
+fi
+if exists subscriptions describe "${SUBSCRIPTION}"; then
+  have_subscription=1
+  expect "subscription ${SUBSCRIPTION} topic" "$(value subscriptions "${SUBSCRIPTION}" topic)" \
+    "${TOPIC_PATH}"
+  # Ordering cannot be turned on later.
+  expect "subscription ${SUBSCRIPTION} message ordering" \
+    "$(value subscriptions "${SUBSCRIPTION}" enableMessageOrdering)" True
+fi
+if exists subscriptions describe "${DEAD_LETTER_SUBSCRIPTION}"; then
+  have_dead_letter_subscription=1
+  expect "subscription ${DEAD_LETTER_SUBSCRIPTION} topic" \
+    "$(value subscriptions "${DEAD_LETTER_SUBSCRIPTION}" topic)" "${DEAD_LETTER_TOPIC_PATH}"
+fi
+
 # The topic's schema is the repo's protobuf Envelope, JSON-encoded.
 if ! exists schemas describe "${SCHEMA}"; then
   g schemas create "${SCHEMA}" --type=protocol-buffer --definition-file="${PROTO}"
 fi
-
 if ! exists topics describe "${DEAD_LETTER_TOPIC}"; then
   g topics create "${DEAD_LETTER_TOPIC}"
 fi
-if ! exists subscriptions describe "${DEAD_LETTER_SUBSCRIPTION}"; then
-  # Keeps dead-lettered messages so an operator can inspect them.
-  g subscriptions create "${DEAD_LETTER_SUBSCRIPTION}" --topic="${DEAD_LETTER_TOPIC}"
-fi
-
-if exists topics describe "${TOPIC}"; then
-  topic_schema="$(g topics describe "${TOPIC}" --format='value(schemaSettings.schema)')"
-  topic_encoding="$(g topics describe "${TOPIC}" --format='value(schemaSettings.encoding)')"
-  if [[ "${topic_schema##*/}" != "${SCHEMA}" || "${topic_encoding}" != "JSON" ]]; then
-    die "topic ${TOPIC} exists without schema ${SCHEMA} and JSON encoding; fix or replace it"
-  fi
-else
+if (( ! have_topic )); then
   g topics create "${TOPIC}" --schema="${SCHEMA}" --message-encoding=json
 fi
 
-# Ordering is set only at creation (it cannot be turned on later); the retry
-# policy and dead-letter policy are also applied on rerun.
-RETRY_AND_DEAD_LETTER=(
+# Keeps dead-lettered messages so an operator can inspect them. Nothing pulls
+# from it between incidents, so it must not expire when idle.
+if (( have_dead_letter_subscription )); then
+  g subscriptions update "${DEAD_LETTER_SUBSCRIPTION}" --expiration-period=never
+else
+  g subscriptions create "${DEAD_LETTER_SUBSCRIPTION}" --topic="${DEAD_LETTER_TOPIC}" \
+    --expiration-period=never
+fi
+
+SETTINGS=(
   --min-retry-delay=10s --max-retry-delay=600s
-  --dead-letter-topic="projects/${PROJECT}/topics/${DEAD_LETTER_TOPIC}"
+  --dead-letter-topic="${DEAD_LETTER_TOPIC_PATH}"
   --max-delivery-attempts=20
+  --expiration-period=never
 )
-if exists subscriptions describe "${SUBSCRIPTION}"; then
-  ordering="$(g subscriptions describe "${SUBSCRIPTION}" --format='value(enableMessageOrdering)')"
-  if [[ "${ordering}" != "True" && "${ordering}" != "true" ]]; then
-    die "subscription ${SUBSCRIPTION} exists without message ordering, which cannot be enabled later; delete and recreate it"
-  fi
-  g subscriptions update "${SUBSCRIPTION}" "${RETRY_AND_DEAD_LETTER[@]}"
+if (( have_subscription )); then
+  g subscriptions update "${SUBSCRIPTION}" "${SETTINGS[@]}"
 else
   g subscriptions create "${SUBSCRIPTION}" --topic="${TOPIC}" \
-    --enable-message-ordering \
-    "${RETRY_AND_DEAD_LETTER[@]}"
+    --enable-message-ordering "${SETTINGS[@]}"
 fi
 
 # Dead-lettering is done by the Pub/Sub service agent: it publishes to the

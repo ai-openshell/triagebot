@@ -19,9 +19,11 @@ Secrets are environment variables. Each may instead be given as `NAME_FILE`, the
 
 Losing the `/data` volume loses card, thread and token-link state.
 
+The volume claim uses `ReadWriteOncePod`, so only one pod can mount the database: a replacement cannot start until the old pod is gone. The overlay's storage class must be a CSI driver that supports that access mode.
+
 ## Pub/Sub
 
-Run `deploy/pubsub.sh` (usage in its header) with `gcloud` signed in to a Pub/Sub admin. `pubsub_subscription` in the config must name the subscription as `projects/<project>/subscriptions/<name>`.
+Run `deploy/pubsub.sh` (usage in its header) with `gcloud` signed in to a Pub/Sub admin. On a rerun it stops, before changing anything, if an existing topic or subscription is bound to a different schema or topic. `pubsub_subscription` in the config must name the subscription as `projects/<project>/subscriptions/<name>`.
 
 ## Slack
 
