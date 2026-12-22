@@ -2,11 +2,23 @@
 
 TriageBot is one Python process. It pulls factory events from a Pub/Sub subscription and listens to Slack over Socket Mode; both connections are outbound, so it needs no inbound port.
 
-The private overlay uses `deploy/k8s` as its base; nothing here names a real workspace, channel, project or cluster. Apply it with `-k` (kustomize), not `-f deploy/k8s/`: the directory also holds the kustomization file, which `-f` cannot apply.
+It deploys with the Helm chart in `deploy/helm/triagebot`. Nothing in this repository names a real workspace, channel, project or cluster; a private values file supplies them:
+
+```
+helm upgrade --install triagebot deploy/helm/triagebot -f <private values file>
+```
+
+| Value | Holds |
+|-------|-------|
+| `image.repository`, `image.tag` | The image built from `deploy/Dockerfile`. |
+| `config` | The bot's config, rendered to the mounted `config.yaml`. `db_path` must be under `/data`. |
+| `serviceAccount.annotations` | The workload identity binding to the Google service account allowed to pull from the subscription. |
+| `existingSecret` | The name of a Secret you create, with the keys `slack-bot-token`, `slack-app-token`, `github-app-client-secret` and `token-encryption-key`. |
+| `persistence.*` | Size, storage class and access mode of the database volume. |
 
 ## Settings
 
-Config is a YAML file named by `TRIAGEBOT_CONFIG` (see `config.example.yaml`).
+Config is a YAML file named by `TRIAGEBOT_CONFIG` (see `config.example.yaml`). The chart writes it from the `config` value.
 
 Secrets are environment variables. Each may instead be given as `NAME_FILE`, the path of a file holding the value (for a mounted secret store). Never put them in the config or the image.
 
@@ -19,7 +31,7 @@ Secrets are environment variables. Each may instead be given as `NAME_FILE`, the
 
 Losing the `/data` volume loses card, thread and token-link state.
 
-The volume claim uses `ReadWriteOncePod`, so only one pod can mount the database: a replacement cannot start until the old pod is gone. The overlay's storage class must be a CSI driver that supports that access mode.
+The bot runs as a one-replica StatefulSet, which claims the volume and starts a replacement pod only after the old one is gone. The claim's access mode defaults to `ReadWriteOncePod`, so only one pod can mount the database; the storage class must be a CSI driver that supports that mode. `helm uninstall` leaves the claim, and its data, in place.
 
 ## Pub/Sub
 

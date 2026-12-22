@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "triagebot.fullname" . }}
+  labels:
+    {{- include "triagebot.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- required "config is required (see config.example.yaml)" .Values.config | toYaml | nindent 4 }}
