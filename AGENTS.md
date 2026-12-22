@@ -46,8 +46,8 @@ Start new source files with only `SPDX-License-Identifier: Apache-2.0`. Never ad
 ## Python and tasks
 
 - Always use `uv` for Python commands (`uv run`, `uv sync`, `uv add`).
-- Prefer `mise` tasks over invoking tools directly: `mise run sync`, `mise run check`, `mise run test`, `mise run proto:gen`, `mise run proto:check`. `mise tasks` lists them.
-- Never edit `src/triagebot/gen/` by hand; change `proto/` and run `mise run proto:gen`.
+- Prefer `mise` tasks over invoking tools directly: `mise run sync`, `mise run check`, `mise run test`. `mise tasks` lists them.
+- `proto/`, `src/triagebot/gen/`, and the `proto:gen` and `proto:check` tasks are planned and don't exist yet. Once they do, never edit `src/triagebot/gen/` by hand; change `proto/` and run `mise run proto:gen`.
 
 ## Verification
 
