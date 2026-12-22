@@ -530,3 +530,18 @@ def test_is_pull_request_404_is_not_found(gh):
     assert exc.value.status == 404
     assert isinstance(exc.value, GitHubError)
     assert exc.value.__context__ is None
+
+
+@respx.mock
+def test_maintainers_column_survives_blank_cells_and_escaped_pipes(gh):
+    text = (
+        "| Name | GitHub ID | Notes |\n|---|---|---|\n"
+        "|| [@example-one](https://github.com/example-one) ||\n"
+        "| A \\| B | [@example-two](https://github.com/example-two) | x \\| y |\n"
+        "| [@name-cell](https://github.com/name-cell) \\| C | | "
+        "[@notes-cell](https://github.com/notes-cell) |\n"
+    )
+    respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md").respond(
+        text=text
+    )
+    assert gh.maintainers("repo") == {"example-one", "example-two"}

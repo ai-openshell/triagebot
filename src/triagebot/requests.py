@@ -151,6 +151,9 @@ class Requests:
 
     def _time_out(self, p: PendingTriage) -> None:
         ref = p.key.removeprefix("issue:")
+        if configured_repo(self._cfg, ref.rpartition("#")[0]) is None:
+            self._store.clear_pending(p.key)  # the repo has left the config
+            return
         try:
             self._slack.reply(
                 p.channel,

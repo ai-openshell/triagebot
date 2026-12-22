@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from triagebot.audit import audit
-from triagebot.config import Config
+from triagebot.config import Config, configured_repo
 from triagebot.render import Message, issue_card, run_notice
 from triagebot.slack_port import MessageGone, RateLimited, SlackError, SlackPort
 from triagebot.status import (
@@ -35,6 +35,13 @@ class RetryLater(Exception):
     def __init__(self, retry_after: int):
         super().__init__(f"retry after {retry_after}s")
         self.retry_after = retry_after
+
+
+def eligible(cfg: Config, item: Item) -> bool:
+    """False for an item whose repo or workflow has left the config."""
+    if configured_repo(cfg, item.data.get("repo") or "") is None:
+        return False
+    return item.kind != "run" or item.data.get("workflow") in cfg.workflows
 
 
 def _call[T](fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
@@ -95,6 +102,16 @@ class Presenter:
         if not any(owed.values()):
             item.data.pop(OWED, None)
 
+    def _settle_reaction(self, item: Item) -> None:
+        """Add the reaction a reposted message still lacks. Requests and
+        events wait for nothing else that is owed."""
+        if not item.data.get(OWED, {}).get("react"):
+            return
+        if self._reacting(item):
+            self._react(item, add=self._emoji(item.phase), remove=None)
+        self._paid(item, "react")
+        self._store.put_item(item)
+
     def settle(self, item: Item) -> None:
         """Make the Slack calls the item is owed. Replay-safe; each call that
         lands is stored as done."""
@@ -103,7 +120,9 @@ class Presenter:
             return
         try:
             for name in list(owed.get("unreact", ())):
-                self._react(item, add=None, remove=name)
+                # The bot may have taken control back and want it again.
+                if not (self._reacting(item) and name == self._emoji(item.phase)):
+                    self._react(item, add=None, remove=name)
                 owed["unreact"].remove(name)
             if owed.get("react"):
                 if self._reacting(item):
@@ -124,6 +143,10 @@ class Presenter:
         """Settle every stored item; the ticker's retry for Slack events,
         which Slack does not redeliver."""
         for item in self._store.items_with_data(OWED):
+            if not eligible(self._cfg, item):
+                item.data.pop(OWED, None)
+                self._store.put_item(item)
+                continue
             try:
                 self.settle(item)
             except RetryLater:
@@ -155,7 +178,7 @@ class Presenter:
 
     def reply(self, item: Item, text: str, *, broadcast: bool = False) -> str | None:
         """Reply in the item's thread. Returns None if an unowned thread is gone."""
-        self.settle(item)
+        self._settle_reaction(item)
         return self._reply(item, text, broadcast=broadcast)
 
     def _reply(self, item: Item, text: str, *, broadcast: bool = False) -> str | None:
@@ -189,7 +212,7 @@ class Presenter:
                 self._gone(item)
 
     def set_phase(self, item: Item, phase: str) -> None:
-        self.settle(item)
+        self._settle_reaction(item)
         old = item.phase
         item.phase = phase
         if phase != old and self._reacting(item):
@@ -200,7 +223,7 @@ class Presenter:
         self._store.put_item(item)
 
     def refresh(self, item: Item) -> None:
-        self.settle(item)
+        self._settle_reaction(item)
         self._update(item)
         self._store.put_item(item)
 
@@ -246,7 +269,10 @@ class Presenter:
 
     def resume_control(self, item: Item) -> None:
         """Hand control back to the bot and (re-)add the current phase's reaction."""
-        self.settle(item)
+        self._settle_reaction(item)
+        # The handoff note is stale once the bot has control again.
+        item.data.get(OWED, {}).pop("reply", None)
+        self._paid(item, "reply")
         item.controller = BOT
         item.data.pop(HELD, None)
         self._react(item, add=self._emoji(item.phase), remove=None)

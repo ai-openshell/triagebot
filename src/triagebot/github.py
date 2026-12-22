@@ -31,6 +31,7 @@ _MAINTAINER_RE = re.compile(
     re.IGNORECASE,
 )
 _MAINTAINERS_COLUMN = "github id"
+_CELL_SEPARATOR = re.compile(r"(?<!\\)\|")  # a `\|` is text inside a cell
 _NO_EXPIRY_MESSAGE = (
     "token response lacks a refresh token or expiration; "
     "enable user-token expiration on the GitHub App"
@@ -106,7 +107,11 @@ def _check_number(number: int) -> None:
 
 
 def _cells(line: str) -> list[str]:
-    return [c.strip() for c in line.strip("|").split("|")]
+    """The cells of a table row; an empty cell keeps its place."""
+    line = line.removeprefix("|")
+    if line.endswith("|") and not line.endswith("\\|"):
+        line = line[:-1]
+    return [c.strip() for c in _CELL_SEPARATOR.split(line)]
 
 
 def _maintainer_logins(text: str) -> frozenset[str]:

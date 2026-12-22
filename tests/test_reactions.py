@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
+import dataclasses
 import json
+from types import MappingProxyType
 
 import pytest
 
 from tests.fakes import FakeSlack, make_cfg
+from triagebot.config import WorkflowConfig
 from triagebot.presenter import Presenter
 from triagebot.reactions import Reactions
 from triagebot.slack_port import RateLimited, SlackError
@@ -17,7 +20,14 @@ BOT_USER = "U0000000099"
 
 class Rig:
     def __init__(self, tmp_path):
-        self.cfg = make_cfg(channel_id=CH, org="example-org", repos=("example",))
+        self.cfg = make_cfg(
+            channel_id=CH,
+            org="example-org",
+            repos=("example",),
+            workflows=MappingProxyType(
+                {"release": WorkflowConfig(mode="post", mentions=())}
+            ),
+        )
         self.store = Store(str(tmp_path / "db.sqlite"), "T0000000000", "C0000000000")
         self.slack = FakeSlack()
         self.presenter = Presenter(self.cfg, self.store, self.slack)
@@ -57,6 +67,7 @@ class Rig:
             controller="bot",
             minimized=False,
             data={
+                "repo": "example",
                 "workflow": "release",
                 "tag": "v1",
                 "outcome": "failed",
@@ -323,3 +334,37 @@ def test_second_person_terminal_reaction_ends_item_keeps_control(rig):
     assert stored.minimized is True
     assert stored.controller == PERSON
     assert len(rig.calls("reply")) == 1
+
+
+@pytest.mark.parametrize(
+    "narrowed",
+    [{"repos": ("other",)}, {"workflows": MappingProxyType({})}],
+    ids=["repo removed", "workflow removed"],
+)
+def test_reaction_on_a_notice_whose_repo_or_workflow_left_the_config_is_ignored(
+    rig, narrowed
+):
+    item = rig.post_run()
+    cfg = dataclasses.replace(rig.cfg, **narrowed)
+    rig.reactions = Reactions(
+        cfg, rig.store, Presenter(cfg, rig.store, rig.slack), BOT_USER
+    )
+    before = rig.stored(item.key)
+    n_calls = len(rig.slack.calls)
+    rig.react(item, "x")
+    assert rig.stored(item.key) == before
+    assert len(rig.slack.calls) == n_calls
+
+
+def test_owed_calls_for_a_repo_that_left_the_config_are_dropped_unsent(rig):
+    item = rig.post_issue()
+    rig.slack.fail_next("remove_reaction", RateLimited(5))
+    rig.react(item, "warning")
+    assert "owed" in rig.stored(item.key).data
+    cfg = dataclasses.replace(rig.cfg, repos=("other",))
+    n_calls = len(rig.slack.calls)
+
+    Presenter(cfg, rig.store, rig.slack).settle_owed()
+
+    assert len(rig.slack.calls) == n_calls
+    assert "owed" not in rig.stored(item.key).data

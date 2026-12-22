@@ -5,7 +5,7 @@ from typing import get_args
 
 from triagebot.audit import audit
 from triagebot.config import Config
-from triagebot.presenter import BOT, Presenter, RetryLater
+from triagebot.presenter import BOT, Presenter, RetryLater, eligible
 from triagebot.slack_port import SlackError
 from triagebot.status import TERMINAL, IssuePhase, reaction_status
 from triagebot.store import Store
@@ -34,7 +34,7 @@ class Reactions:
         if status is None:
             return
         item = self._store.get_item_by_ts(channel, target.get("ts", ""))
-        if item is None:
+        if item is None or not eligible(self._cfg, item):
             return
 
         if item.kind == "issue":

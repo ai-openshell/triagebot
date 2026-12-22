@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from triagebot.config import Config, configured_repo
 from triagebot.events import Envelope
 from triagebot.finder import find_message
-from triagebot.presenter import BOT, HELD, Presenter, RetryLater
+from triagebot.presenter import BOT, HELD, Presenter, RetryLater, eligible
 from triagebot.render import link, markdown_reply
 from triagebot.slack_port import RateLimited, SlackPort
 from triagebot.store import Item, Store
@@ -65,10 +65,7 @@ class RunEvents:
         item = self._store.get_item(_key(run_id))
         if item is None:
             self._audit("ignored_unknown_item", env)
-        elif (
-            configured_repo(self._cfg, item.data["repo"]) is None
-            or item.data["workflow"] not in self._cfg.workflows
-        ):
+        elif not eligible(self._cfg, item):
             # Stored under an earlier config; its repo or workflow is gone.
             self._audit("ignored_retired_item", env)
             return None

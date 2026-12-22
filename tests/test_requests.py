@@ -16,7 +16,7 @@ from triagebot.github import (
     SlowDown,
     TokenSet,
 )
-from triagebot.presenter import Presenter
+from triagebot.presenter import Presenter, RetryLater
 from triagebot.requests import Requests
 from triagebot.slack_port import RateLimited
 from triagebot.store import Item, Link, Store
@@ -879,3 +879,52 @@ def test_card_for_a_repo_removed_from_the_config_changes_no_labels(rig, text):
 
     assert rig.gh.calls == []
     assert rig.reactions_on(ts) == ["thumbsdown"]
+
+
+def test_timeout_for_a_repo_that_left_the_config_is_cleared_silently(rig):
+    rig.mention("triage 1234")
+    rig.slack.calls.clear()
+    narrowed = dataclasses.replace(rig.cfg, repos=("triagebot",))
+    requests = Requests(
+        narrowed,
+        rig.store,
+        rig.slack,
+        rig.presenter,
+        rig.gh,
+        rig.tokens,
+        lambda: rig.clock,
+    )
+    rig.clock = START + timedelta(minutes=11)
+
+    requests.check_timeouts()
+
+    assert rig.slack.calls == []
+    assert rig.store.due_pending(rig.clock) == []
+
+
+def test_handoff_cleanup_still_owed_does_not_block_the_next_triage_request(rig):
+    card = rig.card()
+    # A person takes control; removing the bot's reaction is rate-limited.
+    rig.slack.fail_next("remove_reaction", RateLimited(5))
+    with pytest.raises(RetryLater):
+        rig.presenter.take_control(card, OTHER_USER)
+    assert rig.store.get_item(card.key).data["owed"]["unreact"] == [WAITING]
+    rig.slack.calls.clear()
+
+    # The cleanup would be rate-limited again, but the request never tries it.
+    rig.slack.fail_next("remove_reaction", RateLimited(5))
+    ts = rig.mention("triage", thread_ts=card.ts)
+
+    assert rig.calls("remove_reaction") == []
+    assert [c[0] for c in rig.gh.label_calls()] == ["remove_label", "add_labels"]
+    assert rig.reactions_on(ts) == ["thumbsup"]
+    assert len(rig.calls("reply")) == 1
+    stored = rig.store.get_item(card.key)
+    assert stored.controller == "bot"
+    # The bot wants that reaction again, so the ticker drops the removal and
+    # the stale handoff note without touching Slack.
+    rig.slack._failures.clear()
+    rig.slack.calls.clear()
+    rig.presenter.settle_owed()
+    assert rig.slack.calls == []
+    assert "owed" not in rig.store.get_item(card.key).data
