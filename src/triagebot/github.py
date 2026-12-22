@@ -21,10 +21,7 @@ _DEVICE_CODE_URL = "https://github.com/login/device/code"
 _ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token"
 _DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 _API_VERSION = "2022-11-28"
-_MAINTAINERS_TTL = timedelta(minutes=5)
-_MAINTAINERS_STALE_MAX = timedelta(hours=1)  # past the TTL
 _MAX_INTERVAL = 60
-_MAINTAINERS_RETRY = timedelta(seconds=60)
 _TRIAGE_PERMISSIONS = ("triage", "push", "maintain", "admin")
 _REPO_RE = re.compile(r"[A-Za-z0-9._-]+")
 # `[@login](https://github.com/login)` with GitHub's login rules.
@@ -33,7 +30,7 @@ _MAINTAINER_RE = re.compile(
     r"\(https://github\.com/\1\)",
     re.IGNORECASE,
 )
-_MAINTAINERS_HEADER = ["name", "github id"]
+_MAINTAINERS_COLUMN = "github id"
 _NO_EXPIRY_MESSAGE = (
     "token response lacks a refresh token or expiration; "
     "enable user-token expiration on the GitHub App"
@@ -108,20 +105,26 @@ def _check_number(number: int) -> None:
         raise ValueError("invalid issue number")
 
 
+def _cells(line: str) -> list[str]:
+    return [c.strip() for c in line.strip("|").split("|")]
+
+
 def _maintainer_logins(text: str) -> frozenset[str]:
-    """Logins from the rows of the first `| Name | GitHub ID |` table only."""
+    """Logins from the `GitHub ID` column of the first table that has one."""
     logins: set[str] = set()
-    in_table = False
+    column = None
     for raw in text.splitlines():
         line = raw.strip()
-        if not in_table:
-            cells = [c.strip().lower() for c in line.strip("|").split("|")]
-            if line.startswith("|") and cells == _MAINTAINERS_HEADER:
-                in_table = True
+        if column is None:
+            header = [c.lower() for c in _cells(line)]
+            if line.startswith("|") and _MAINTAINERS_COLUMN in header:
+                column = header.index(_MAINTAINERS_COLUMN)
             continue
         if not line.startswith("|"):
             break  # end of the table
-        logins.update(m.lower() for m in _MAINTAINER_RE.findall(line))
+        cells = _cells(line)
+        if column < len(cells):
+            logins.update(m.lower() for m in _MAINTAINER_RE.findall(cells[column]))
     return frozenset(logins)
 
 
@@ -140,8 +143,8 @@ class GitHubClient:
         self._http = http
         self._now = now
         self._maint_lock = threading.Lock()
-        # repo -> (fetched_at, logins, last_attempt)
-        self._maint: dict[str, tuple[datetime, frozenset[str], datetime]] = {}
+        # repo -> (ETag, logins); used only after GitHub answers 304 to it.
+        self._maint: dict[str, tuple[str, frozenset[str]]] = {}
 
     # --- device flow -------------------------------------------------
 
@@ -286,41 +289,35 @@ class GitHubClient:
         return any(perms.get(p) is True for p in _TRIAGE_PERMISSIONS)
 
     def maintainers(self, repo: str) -> frozenset[str]:
+        """The repo's current maintainer logins. Asks GitHub every time; raises
+        when GitHub does not answer or the list is empty."""
         _check_repo(repo)
-        now = self._now()
+        headers = {
+            "Accept": "application/vnd.github.raw+json",
+            "X-GitHub-Api-Version": _API_VERSION,
+        }
         with self._maint_lock:
             cached = self._maint.get(repo)
             if cached is not None:
-                age = now - cached[0]
-                if age < _MAINTAINERS_TTL:
-                    return cached[1]
-                if age >= _MAINTAINERS_TTL + _MAINTAINERS_STALE_MAX:
-                    cached = None
-                    del self._maint[repo]
-                elif now - cached[2] < _MAINTAINERS_RETRY:
-                    return cached[1]
-            try:
-                logins = self._fetch_maintainers(repo)
-            except (GitHubError, AuthExpired):
-                if cached is None:
-                    raise
-                self._maint[repo] = (cached[0], cached[1], now)
+                headers["If-None-Match"] = cached[0]
+            resp = self._send(
+                "GET",
+                f"{_API}/repos/{self._org}/{repo}/contents/MAINTAINERS.md",
+                headers=headers,
+                params={"ref": "main"},
+            )
+            if resp.status_code == 304 and cached is not None:
                 return cached[1]
-            self._maint[repo] = (now, logins, now)
+            self._maint.pop(repo, None)
+            if not resp.is_success:
+                raise GitHubError(resp.status_code)
+            logins = _maintainer_logins(resp.text)
+            if not logins:
+                raise GitHubError(0, "no maintainers found")
+            etag = resp.headers.get("ETag")
+            if etag:
+                self._maint[repo] = (etag, logins)
             return logins
-
-    def _fetch_maintainers(self, repo: str) -> frozenset[str]:
-        resp = self._request(
-            "GET",
-            f"/repos/{self._org}/{repo}/contents/MAINTAINERS.md",
-            None,
-            accept="application/vnd.github.raw+json",
-            params={"ref": "main"},
-        )
-        logins = _maintainer_logins(resp.text)
-        if not logins:
-            raise GitHubError(0, "no maintainers found")
-        return logins
 
     def is_pull_request(self, token: str, repo: str, number: int) -> bool:
         _check_repo(repo)

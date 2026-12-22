@@ -25,7 +25,7 @@ from triagebot.intake import (
     SlackEvents,
 )
 from triagebot.issue_events import IssueEvents
-from triagebot.presenter import Presenter
+from triagebot.presenter import Presenter, RetryLater
 from triagebot.run_events import RunEvents
 from triagebot.slack_port import RateLimited
 from triagebot.store import Store
@@ -102,7 +102,7 @@ def analysis_started(eid: str = "r1") -> bytes:
 class Rig:
     def __init__(self, tmp_path):
         self.cfg = _cfg()
-        self.store = Store(str(tmp_path / "db.sqlite"), TEAM)
+        self.store = Store(str(tmp_path / "db.sqlite"), TEAM, "C0000000000")
         self.slack = FakeSlack()
         self.presenter = Presenter(self.cfg, self.store, self.slack)
         self.issue = IssueEvents(self.cfg, self.store, self.presenter)
@@ -187,7 +187,7 @@ def _no_content_logged(caplog, *texts: str) -> None:
 
 
 def _stub_intake(tmp_path, issue=None, run=None, **kwargs) -> Intake:
-    store = Store(str(tmp_path / "db.sqlite"), TEAM)
+    store = Store(str(tmp_path / "db.sqlite"), TEAM, "C0000000000")
     return Intake(store, issue or Recorder(), run or Recorder(), **kwargs)  # type: ignore[arg-type]
 
 
@@ -226,10 +226,12 @@ def test_crash_mid_handler_reruns_on_redelivery(tmp_path):
     path = str(tmp_path / "db.sqlite")
     first = Recorder(error=KeyboardInterrupt())  # stands in for the kill
     with pytest.raises(KeyboardInterrupt):
-        Intake(Store(path, TEAM), first, Recorder()).handle_bytes(requested())  # type: ignore[arg-type]
+        Intake(Store(path, TEAM, "C0000000000"), first, Recorder()).handle_bytes(
+            requested()
+        )  # type: ignore[arg-type]
 
     second = Recorder()
-    restarted = Intake(Store(path, TEAM), second, Recorder())  # type: ignore[arg-type]
+    restarted = Intake(Store(path, TEAM, "C0000000000"), second, Recorder())  # type: ignore[arg-type]
     assert restarted.handle_bytes(requested()) == "ack"
     assert second.seen == ["e1"]
 
@@ -290,27 +292,57 @@ def test_same_event_in_flight_is_nacked(tmp_path):
 # --- ordering keys -------------------------------------------------------------
 
 
-def test_later_event_waits_behind_a_deferred_one(rig):
-    rig.slack.fail_next("post", RateLimited(7))
-    rig.deliver(requested("e1"))  # N: rate limited
-    rig.deliver(state_changed("e2"))  # N+1, same key: held untouched
-    assert rig.log == [("sleep", 7), "nack", "nack"]
-    assert len(rig.slack.calls) == 1  # only N's failed post
-    assert not rig.store.has_event("queue:e2")
+def test_later_event_waits_behind_a_deferred_one(tmp_path):
+    log: list = []
+    issue = Recorder(error=RetryLater(MAX_RETRY_WAIT))
+    i = _stub_intake(tmp_path, issue, sleep=lambda s: log.append(("sleep", s)))
+    i.on_message(FakeMessage(requested("e1"), log))  # N: out of retry time
+    i.on_message(FakeMessage(state_changed("e2"), log))  # N+1, same key: held
+    assert log == [("sleep", MAX_RETRY_WAIT), "nack", "nack"]
+    assert issue.seen == ["e1"]
 
-    rig.deliver(requested("e1"))  # N redelivered
-    rig.deliver(state_changed("e2"))  # N+1 redelivered, now handled
-    assert rig.log[3:] == ["ack", "ack"]
-    assert rig.store.has_event("queue:e1") and rig.store.has_event("queue:e2")
-    assert rig.store.get_item(KEY7).data["labels"] == ["state:accepted"]
-    assert rig.calls("update")
+    issue.error = None
+    i.on_message(FakeMessage(requested("e1"), log))  # N redelivered
+    i.on_message(FakeMessage(state_changed("e2"), log))  # N+1 redelivered
+    assert log[3:] == ["ack", "ack"]
+    assert issue.seen == ["e1", "e1", "e2"]
+
+
+def test_rate_limited_event_is_retried_inside_its_callback(rig):
+    # The callback has not returned, so Pub/Sub delivers nothing else for the
+    # key and the event after it spends no delivery attempt.
+    rig.slack.fail_next("post", RateLimited(7))
+    rig.deliver(requested("e1"))
+    assert rig.log == [("sleep", 7), "ack"]
+    assert len(rig.calls("post")) == 2
+    rig.deliver(state_changed("e2"))
+    assert rig.log[2:] == ["ack"]
+
+
+def test_retries_stop_after_max_retry_wait_then_nack(tmp_path):
+    log: list = []
+    issue = Recorder(error=RetryLater(250))
+    i = _stub_intake(tmp_path, issue, sleep=lambda s: log.append(("sleep", s)))
+    i.on_message(FakeMessage(requested(), log))
+    assert log == [("sleep", 250), ("sleep", 250), ("sleep", 100), "nack"]
+    assert issue.seen == ["e1", "e1", "e1"]
+    assert MAX_RETRY_WAIT == 600
+
+
+def test_retry_stops_when_the_process_is_stopping(tmp_path):
+    stop = threading.Event()
+    issue = Recorder(error=RetryLater(5))
+    log: list = []
+    i = _stub_intake(tmp_path, issue, stop=stop, sleep=lambda s: stop.set())
+    i.on_message(FakeMessage(requested(), log))
+    assert log == ["nack"] and issue.seen == ["e1"]
 
 
 def test_other_ordering_key_not_held(rig):
-    rig.slack.fail_next("post", RateLimited(7))
+    rig.slack.fail_next("post", RateLimited(MAX_RETRY_WAIT))
     rig.deliver(requested("e1"))
     rig.deliver(requested("e8", number=8), key="issue:example#8")
-    assert rig.log == [("sleep", 7), "nack", "ack"]
+    assert rig.log == [("sleep", MAX_RETRY_WAIT), "nack", "ack"]
     assert rig.store.get_item("issue:example#8") is not None
 
 
@@ -392,12 +424,6 @@ def test_duplicate_of_blocker_clears_block(tmp_path):
 def test_on_message_acks_handled_event(rig):
     rig.deliver(requested())
     assert rig.log == ["ack"]
-
-
-def test_on_message_waits_retry_after_then_nacks(rig):
-    rig.slack.fail_next("post", RateLimited(7))
-    rig.deliver(requested())
-    assert rig.log == [("sleep", 7), "nack"]
 
 
 def test_on_message_caps_retry_wait(rig):
@@ -485,7 +511,7 @@ def test_handler_lock_held_during_dispatch_not_during_waits(tmp_path):
 
 
 def _slack(tmp_path, **kwargs):
-    store = Store(str(tmp_path / "db.sqlite"), TEAM)
+    store = Store(str(tmp_path / "db.sqlite"), TEAM, "C0000000000")
     requests, reactions = Recorder(), Recorder()
     events = SlackEvents(store, requests, reactions, **kwargs)  # type: ignore[arg-type]
     return store, requests, reactions, events

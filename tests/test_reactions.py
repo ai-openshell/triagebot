@@ -18,7 +18,7 @@ BOT_USER = "U0000000099"
 class Rig:
     def __init__(self, tmp_path):
         self.cfg = make_cfg(channel_id=CH, org="example-org", repos=("example",))
-        self.store = Store(str(tmp_path / "db.sqlite"), "T0000000000")
+        self.store = Store(str(tmp_path / "db.sqlite"), "T0000000000", "C0000000000")
         self.slack = FakeSlack()
         self.presenter = Presenter(self.cfg, self.store, self.slack)
         self.reactions = Reactions(self.cfg, self.store, self.presenter, BOT_USER)
@@ -225,18 +225,51 @@ def test_rate_limited_is_audited_not_raised(rig, caplog):
     assert rig.stored(item.key).controller == PERSON
 
 
-def test_slack_error_after_take_control_leaves_person_in_control(rig, caplog):
+def _minimized(rig, item) -> bool:
+    return len(rig.slack.messages[(CH, item.ts)]["attachments"][0]["blocks"]) == 1
+
+
+@pytest.mark.parametrize("failing", ["remove_reaction", "update", "reply"])
+def test_terminal_reaction_survives_a_rate_limit_and_the_ticker_finishes(
+    rig, caplog, failing
+):
+    caplog.set_level("INFO", logger="triagebot.audit")
+    item = rig.post_issue()
+    rig.slack.fail_next(failing, RateLimited(5))
+    rig.react(item, "white_check_mark")
+
+    # Slack will not send the reaction again: the decision is already stored.
+    stored = rig.stored(item.key)
+    assert (stored.phase, stored.controller, stored.minimized) == ("done", PERSON, True)
+    assert _audits(caplog)[-1]["action"] == "reaction_rate_limited"
+
+    rig.presenter.settle_owed()
+
+    assert _minimized(rig, item)
+    assert rig.bot_reactions(item) == set()
+    thread = [m["text"] for m in rig.slack.messages.values() if m["thread_ts"]]
+    assert thread == [f"Handing control to <@{PERSON}>"]
+    assert "owed" not in rig.stored(item.key).data
+    n_calls = len(rig.slack.calls)
+    rig.presenter.settle_owed()
+    assert len(rig.slack.calls) == n_calls
+
+
+def test_slack_error_keeps_the_decision_and_the_ticker_gives_up_once(rig, caplog):
     caplog.set_level("INFO", logger="triagebot.audit")
     item = rig.post_issue()
     rig.slack.fail_next("update", SlackError("boom"))
     rig.react(item, "white_check_mark")
 
     stored = rig.stored(item.key)
-    assert stored.controller == PERSON
-    # The minimize edit failed: the store still matches the message.
-    assert stored.minimized is False
+    assert (stored.phase, stored.controller, stored.minimized) == ("done", PERSON, True)
     assert rig.bot_reactions(item) == set()
     assert _audits(caplog)[-1]["action"] == "reaction_failed"
+
+    rig.slack.fail_next("update", SlackError("boom"))
+    rig.presenter.settle_owed()
+    assert _audits(caplog)[-1]["action"] == "settle_failed"
+    assert "owed" not in rig.stored(item.key).data
 
 
 def test_slack_error_is_audited_not_raised(rig, caplog):

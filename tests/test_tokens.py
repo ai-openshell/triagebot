@@ -41,7 +41,7 @@ class Clock:
 @pytest.fixture
 def env(tmp_path):
     path = str(tmp_path / "t.db")
-    store = Store(path, "T0000000000")
+    store = Store(path, "T0000000000", "C0000000000")
     gh = FakeGitHub()
     clock = Clock()
     tokens = Tokens(store, gh, KEY, clock)

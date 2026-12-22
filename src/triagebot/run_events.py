@@ -65,6 +65,13 @@ class RunEvents:
         item = self._store.get_item(_key(run_id))
         if item is None:
             self._audit("ignored_unknown_item", env)
+        elif (
+            configured_repo(self._cfg, item.data["repo"]) is None
+            or item.data["workflow"] not in self._cfg.workflows
+        ):
+            # Stored under an earlier config; its repo or workflow is gone.
+            self._audit("ignored_retired_item", env)
+            return None
         return item
 
     def _release(self, item: Item) -> None:

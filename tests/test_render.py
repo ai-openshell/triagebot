@@ -224,3 +224,31 @@ def test_card_url_with_pipe_or_gt_is_not_linked():
     for url in ("https://github.com/a|b", "https://github.com/a>b"):
         item = {**ITEM, "url": url}
         assert "<https" not in _texts(issue_card(item, "red", "s", minimized=False))[0]
+
+
+def test_every_mrkdwn_object_is_verbatim_and_explicit_links_survive():
+    item = {
+        **ITEM,
+        "title": "See https://example.com/x and #general",
+        "body_excerpt": "More at https://example.com/y",
+    }
+    run = {**RUN, "failed_jobs": ["https://example.com/z"]}
+    for msg in (
+        issue_card(item, "red", "triage running", minimized=False),
+        issue_card(item, "red", "triage running", minimized=True),
+        run_notice(run, "red", ["<!subteam^S0000000000>"], minimized=False),
+        run_notice(run, "red", [], minimized=True),
+    ):
+        objects = [
+            b["text"] if b["type"] == "section" else b["elements"][0]
+            for b in msg.attachments[0]["blocks"]
+        ]
+        assert objects and all(o["verbatim"] is True for o in objects)
+    card = "\n".join(_texts(issue_card(item, "red", "s", minimized=False)))
+    assert "<https://github.com/example-org/openshell/issues/6767|" in card
+    assert "<https://example.com" not in card
+    notice = "\n".join(
+        _texts(run_notice(run, "red", ["<!subteam^S0000000000>"], False))
+    )
+    assert "<!subteam^S0000000000>" in notice
+    assert "<https://github.com/example-org/openshell/actions/runs/1|run>" in notice

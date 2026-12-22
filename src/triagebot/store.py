@@ -90,8 +90,12 @@ def _from_text(value: str) -> datetime:
 
 
 class Store:
-    def __init__(self, path: str, team_id: str):
+    """Items and pending triage outside `channel_id` (the configured channel)
+    are never returned, so a retired channel receives nothing."""
+
+    def __init__(self, path: str, team_id: str, channel_id: str):
         self._team = team_id
+        self._channel = channel_id
         self._lock = threading.Lock()
         self._db = sqlite3.connect(path, check_same_thread=False)
         with self._lock:
@@ -109,8 +113,8 @@ class Store:
         with self._lock:
             row = self._db.execute(
                 "SELECT key, kind, channel, ts, owned, phase, controller, minimized, data "
-                "FROM items WHERE team_id = ? AND key = ?",
-                (self._team, key),
+                "FROM items WHERE team_id = ? AND key = ? AND channel = ?",
+                (self._team, key, self._channel),
             ).fetchone()
         return None if row is None else self._item_from_row(row)
 
@@ -122,6 +126,17 @@ class Store:
                 (self._team, channel, ts),
             ).fetchone()
         return None if row is None else self._item_from_row(row)
+
+    def items_with_data(self, name: str) -> list[Item]:
+        """Items whose data has a `name` entry."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT key, kind, channel, ts, owned, phase, controller, minimized, data "
+                "FROM items WHERE team_id = ? AND channel = ? "
+                "AND json_extract(data, ?) IS NOT NULL ORDER BY key",
+                (self._team, self._channel, f'$."{name}"'),
+            ).fetchall()
+        return [self._item_from_row(r) for r in rows]
 
     @staticmethod
     def _item_from_row(row: tuple) -> Item:
@@ -231,7 +246,7 @@ class Store:
         with self._lock:
             rows = self._db.execute(
                 "SELECT key, channel, thread_ts, due FROM pending "
-                "WHERE team_id = ? AND due <= ? ORDER BY due, key",
-                (self._team, cutoff),
+                "WHERE team_id = ? AND channel = ? AND due <= ? ORDER BY due, key",
+                (self._team, self._channel, cutoff),
             ).fetchall()
         return [PendingTriage(r[0], r[1], r[2], _from_text(r[3])) for r in rows]

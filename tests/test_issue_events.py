@@ -27,7 +27,7 @@ def _cfg() -> Config:
 class Rig:
     def __init__(self, tmp_path):
         self.cfg = _cfg()
-        self.store = Store(str(tmp_path / "db.sqlite"), "T0000000000")
+        self.store = Store(str(tmp_path / "db.sqlite"), "T0000000000", "C0000000000")
         self.slack = FakeSlack()
         self.presenter = Presenter(self.cfg, self.store, self.slack)
         self.events = IssueEvents(self.cfg, self.store, self.presenter)
@@ -245,9 +245,11 @@ def test_second_triage_requested_resets_same_card(rig):
     assert not item.minimized
     assert item.controller == "bot"
     assert item.data["triage_id"] == "t2"
-    assert item.data["state"] == "open"
+    # The request changes labels only: the issue is still closed on GitHub.
+    assert item.data["state"] == "closed"
+    assert item.data["actor"] == "maintainer"
     assert rig.bot_reactions() == {"eyes"}
-    assert rig.color() == BAR_HEX["red"]
+    assert rig.color() == BAR_HEX["grey"]
     assert len(rig.calls("post")) == 1
 
 
@@ -347,7 +349,7 @@ def test_replayed_reset_after_partial_failure(rig):
     assert not item.minimized
     assert item.phase == "working"
     assert item.data["triage_id"] == "t2"
-    assert rig.color() == BAR_HEX["red"]
+    assert rig.color() == BAR_HEX["grey"]
 
 
 def test_deleted_card_is_reposted(rig):

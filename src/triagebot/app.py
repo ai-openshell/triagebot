@@ -189,7 +189,7 @@ def run(cfg: Config, secrets: Secrets, clients: Clients | None = None) -> None:
     opened: list[Callable[[], Any]] = []  # cleanups, in opening order
     pull = None
     try:
-        store = Store(cfg.db_path, cfg.team_id)
+        store = Store(cfg.db_path, cfg.team_id, cfg.channel_id)
 
         def close_store() -> None:
             with handler_lock:  # let a running listener or tick finish first
@@ -231,11 +231,12 @@ def run(cfg: Config, secrets: Secrets, clients: Clients | None = None) -> None:
             await_callbacks_on_shutdown=True,
         )
 
-        def check_timeouts() -> None:
+        def tick() -> None:
             with handler_lock:
                 requests.check_timeouts()
+                presenter.settle_owed()
 
-        start_ticker(check_timeouts, TIMEOUT_CHECK_SECONDS, stop)
+        start_ticker(tick, TIMEOUT_CHECK_SECONDS, stop)
 
         def on_signal(signum: int, frame: Any) -> None:
             stop.set()

@@ -16,7 +16,7 @@ USER = "U0000000000"
 
 @pytest.fixture
 def parts(tmp_path):
-    store = Store(str(tmp_path / "db.sqlite"), "T0000000000")
+    store = Store(str(tmp_path / "db.sqlite"), "T0000000000", "C0000000000")
     slack = FakeSlack()
     return store, slack, Presenter(make_cfg(channel_id=CH), store, slack)
 
@@ -162,3 +162,49 @@ def test_rate_limit_on_reaction_raises_retry_later(parts):
     with pytest.raises(RetryLater) as exc:
         presenter.set_phase(item, "rerunning")
     assert exc.value.retry_after == 3
+
+
+@pytest.mark.parametrize("path", ["refresh", "reply", "set_phase"])
+def test_reposted_card_gets_its_reaction_after_a_rate_limit(parts, path):
+    store, slack, presenter = parts
+    item = _run_item()
+    presenter.post(item)
+    old_ts = item.ts
+    slack.delete_message(CH, old_ts)
+
+    def act(it: Item) -> None:
+        if path == "refresh":
+            presenter.refresh(it)
+        elif path == "reply":
+            presenter.reply(it, "Hello")
+        else:
+            presenter.set_phase(it, "rerunning")
+
+    # The replacement post lands; only its reaction is rate-limited.
+    slack.fail_next("add_reaction", RateLimited(3))
+    with pytest.raises(RetryLater):
+        act(item)
+    replacement = store.get_item("run:42")
+    assert replacement.ts != old_ts and _bot(slack, replacement.ts) == set()
+
+    act(store.get_item("run:42"))  # the event is delivered again
+
+    final = store.get_item("run:42")
+    assert final.ts == replacement.ts
+    assert len([c for c in slack.calls if c[0] == "post"]) == 2
+    expected = "rerunning-once" if path == "set_phase" else "eyes"
+    assert _bot(slack, final.ts) == {expected}
+    assert "owed" not in final.data
+
+
+def test_owed_reaction_is_dropped_once_a_person_has_control(parts):
+    store, slack, presenter = parts
+    item = _run_item()
+    slack.fail_next("add_reaction", RateLimited(3))
+    with pytest.raises(RetryLater):
+        presenter.post(item)
+    presenter.take_control(store.get_item("run:42"), USER)
+
+    final = store.get_item("run:42")
+    assert _bot(slack, final.ts) == set()
+    assert "owed" not in final.data

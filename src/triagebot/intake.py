@@ -3,14 +3,20 @@
 
 Queue delivery is at least once, and the handlers are replay-safe. An event is
 recorded as done only after its handler returns, so a crash or a deploy
-re-runs it rather than losing it; a recorded event is acked untouched. An
-event that cannot finish is nacked and redelivered.
+re-runs it rather than losing it; a recorded event is acked untouched.
+
+An event that Slack rate-limits, or whose webhook notice is not there yet, is
+run again inside its callback for up to MAX_RETRY_WAIT seconds. The Pub/Sub
+client hands out one message per ordering key at a time, so later events for
+the item stay undelivered and spend no delivery attempts meanwhile. An event
+that still cannot finish, or fails unexpectedly, is nacked and redelivered.
 
 Nacking releases the Pub/Sub client's hold on the ordering key, so the next
 buffered event for the same item would run before the redelivery. Intake
 therefore remembers which event blocks each ordering key and nacks later
 events for that key untouched until the blocking event is acked. This relies
-on there being exactly one process. A message that always fails is bounded by
+on there being exactly one process; after a restart Pub/Sub redelivers a
+key's unacked events oldest first. A message that always fails is bounded by
 the subscription's retry and dead-letter policies, not here.
 
 Slack events are claimed before their handler runs (at most once): a
@@ -40,7 +46,8 @@ from triagebot.store import Store
 
 _log = logging.getLogger(__name__)
 
-# Longest wait before nacking a rate-limited event (Pub/Sub's ack deadline cap).
+# Longest an event is retried inside its callback before it is nacked. Must
+# stay below the subscriber's maximum lease (one hour by default).
 MAX_RETRY_WAIT = 600
 # Wait before nacking an event whose handler failed unexpectedly.
 ERROR_BACKOFF = 30
@@ -55,6 +62,7 @@ _QUEUE = "queue:"
 _SLACK = "slack:"
 
 Outcome = Literal["ack", "nack"]
+_Step = Literal["ack", "nack", "retry"]
 
 
 class QueueMessage(Protocol):
@@ -97,32 +105,43 @@ class Intake:
     def handle_bytes(
         self, data: bytes, *, message_id: str = "", ordering_key: str = ""
     ) -> Outcome:
-        return self._handle(data, message_id, ordering_key)[0]
+        step = self._handle(data, message_id, ordering_key)[0]
+        return "ack" if step == "ack" else "nack"
 
     def on_message(self, message: QueueMessage) -> None:
         """Pub/Sub callback: always ends in exactly one ack or nack."""
         if self._stop.is_set():
             message.nack()
             return
-        try:
-            outcome, wait = self._handle(
-                message.data, message.message_id, message.ordering_key or ""
-            )
-        except Exception as exc:  # e.g. the store failed; never kill the callback
-            _log.error(
-                "event intake failed: message=%s error=%s",
-                message.message_id,
-                type(exc).__name__,
-            )
-            outcome, wait = "nack", ERROR_BACKOFF
-        if outcome == "ack":
-            message.ack()
-            return
-        if wait > 0:
-            self._sleep(min(wait, MAX_RETRY_WAIT))
+        waited = 0
+        while True:
+            try:
+                step, wait = self._handle(
+                    message.data, message.message_id, message.ordering_key or ""
+                )
+            except Exception as exc:  # e.g. the store failed; never kill the callback
+                _log.error(
+                    "event intake failed: message=%s error=%s",
+                    message.message_id,
+                    type(exc).__name__,
+                )
+                step, wait = "nack", ERROR_BACKOFF
+            if step == "ack":
+                message.ack()
+                return
+            if step == "nack":
+                if wait > 0:
+                    self._sleep(wait)
+                break
+            # Retry here rather than nack: the callback keeps the ordering key.
+            wait = min(max(wait, 1), MAX_RETRY_WAIT - waited)
+            self._sleep(wait)
+            waited += wait
+            if waited >= MAX_RETRY_WAIT or self._stop.is_set():
+                break
         message.nack()
 
-    def _handle(self, data: bytes, message_id: str, key: str) -> tuple[Outcome, int]:
+    def _handle(self, data: bytes, message_id: str, key: str) -> tuple[_Step, int]:
         try:
             env = decode(data)
             kind = event_type(env)
@@ -150,7 +169,7 @@ class Intake:
                 return "nack", 0
             self._in_flight.add(done_id)
 
-        outcome: tuple[Outcome, int] = ("nack", ERROR_BACKOFF)
+        outcome: tuple[_Step, int] = ("nack", ERROR_BACKOFF)
         try:
             with self._lock:
                 self._dispatch(env, kind)
@@ -162,7 +181,7 @@ class Intake:
                 kind,
                 exc.retry_after,
             )
-            outcome = ("nack", exc.retry_after)
+            outcome = ("retry", exc.retry_after)
         except Exception as exc:
             _log.error(
                 "event failed: id=%s type=%s error=%s",

@@ -63,12 +63,18 @@ def link(url: str, text_escaped: str) -> str:
     return text_escaped
 
 
+def _mrkdwn(text: str) -> dict:
+    # verbatim: Slack links only what the renderer wrote as <url|text> or a
+    # mention, never a bare URL or name in contributor text.
+    return {"type": "mrkdwn", "text": _trunc(text), "verbatim": True}
+
+
 def _section(text: str) -> dict:
-    return {"type": "section", "text": {"type": "mrkdwn", "text": _trunc(text)}}
+    return {"type": "section", "text": _mrkdwn(text)}
 
 
 def _context(text: str) -> dict:
-    return {"type": "context", "elements": [{"type": "mrkdwn", "text": _trunc(text)}]}
+    return {"type": "context", "elements": [_mrkdwn(text)]}
 
 
 def _attachment(bar: Bar, blocks: list[dict]) -> list[dict]:

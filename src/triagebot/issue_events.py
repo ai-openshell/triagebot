@@ -58,6 +58,10 @@ class IssueEvents:
             "triage_id": p.triage_id,
         }
         item = self._store.get_item(key)
+        if item is not None:
+            # The request carries labels only; open or closed stays as stored.
+            data["state"] = item.data.get("state") or "open"
+            data["actor"] = item.data.get("actor")
         if item is None:
             item = Item(
                 key=key,

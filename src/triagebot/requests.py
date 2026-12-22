@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 
 from triagebot.audit import audit
 from triagebot.commands import ERR_PR, Command, IssueRef, parse
-from triagebot.config import Config
+from triagebot.config import Config, configured_repo
 from triagebot.github import (
     AuthExpired,
     DeviceCode,
@@ -201,6 +201,11 @@ class Requests:
 
     def _authorize(self, req: _Request, repo: str) -> tuple[str, str]:
         """Return (token, login), or raise _Refused. Asks GitHub every time."""
+        # A card stored under an earlier config can name a repo since removed.
+        if configured_repo(self._cfg, repo) != repo:
+            raise _Refused(
+                f"`{repo}` isn't a configured repository.", "refused_unknown_repo"
+            )
         token = self._tokens.access_token(req.user)
         if token is None:
             raise _Refused(NOT_LINKED, "refused_not_linked")

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+import dataclasses
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -46,7 +47,7 @@ def _cfg() -> Config:
 class Rig:
     def __init__(self, tmp_path):
         self.cfg = _cfg()
-        self.store = Store(str(tmp_path / "db.sqlite"), "T0000000000")
+        self.store = Store(str(tmp_path / "db.sqlite"), "T0000000000", "C0000000000")
         self.slack = FakeSlack()
         # bots.info resolves the webhook's bot to this app.
         self.slack.bot_apps[WEBHOOK_BOT] = APP
@@ -699,3 +700,28 @@ def test_human_controller_keeps_reactions_off(rig):
     assert item.controller == USER
     assert item.phase == "rerunning"
     assert rig.calls("add_reaction") == []
+
+
+@pytest.mark.parametrize(
+    "narrowed",
+    [{"repos": ("other",)}, {"workflows": MappingProxyType({})}],
+    ids=["repo removed", "workflow removed"],
+)
+def test_notice_stored_under_an_earlier_config_gets_no_follow_up(rig, narrowed, caplog):
+    rig.events.handle(failed())
+    rig.slack.calls.clear()
+    cfg = dataclasses.replace(rig.cfg, **narrowed)
+    events = RunEvents(
+        cfg, rig.store, rig.slack, Presenter(cfg, rig.store, rig.slack), lambda: T0
+    )
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+
+    events.handle(started("e2"))
+    events.handle(result("e3", Verdict.RERUN))
+
+    assert rig.slack.calls == []
+    assert rig.item().phase == "working"
+    assert [json.loads(r.message)["action"] for r in caplog.records] == [
+        "ignored_retired_item",
+        "ignored_retired_item",
+    ]

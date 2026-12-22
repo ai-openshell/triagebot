@@ -219,7 +219,7 @@ def build_intake(
     from triagebot.run_events import RunEvents
     from triagebot.store import Store
 
-    store = Store(db_path, cfg.team_id)
+    store = Store(db_path, cfg.team_id, cfg.channel_id)
     presenter = Presenter(cfg, store, slack)
     return Intake(
         store,

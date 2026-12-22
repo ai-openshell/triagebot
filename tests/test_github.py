@@ -161,27 +161,50 @@ def test_maintainers_parses_openshell_table(gh):
 
 
 @respx.mock
-def test_maintainers_cached_five_minutes(gh, clock):
-    route = respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md").respond(
-        text=FIXTURE.read_text()
-    )
-    gh.maintainers("repo")
-    clock.t = NOW + timedelta(minutes=4)
-    gh.maintainers("repo")
-    assert route.call_count == 1
-    clock.t = NOW + timedelta(minutes=6)
-    gh.maintainers("repo")
+def test_maintainers_asks_github_every_time_and_reuses_only_on_304(gh):
+    route = respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md")
+    route.respond(text=FIXTURE.read_text(), headers={"ETag": '"v1"'})
+    first = gh.maintainers("repo")
+    route.respond(304)
+    assert gh.maintainers("repo") == first
     assert route.call_count == 2
+    assert route.calls[1].request.headers["if-none-match"] == '"v1"'
 
 
 @respx.mock
-def test_maintainers_failure_serves_stale_copy(gh, clock):
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"status_code": 500},
+        {"status_code": 404},
+        {"text": "# Maintainers\n"},
+        {"text": "| Name | GitHub ID |\n| --- | --- |\n"},
+    ],
+)
+def test_maintainers_never_serves_an_old_list_when_github_fails(gh, answer):
     route = respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md")
-    route.respond(text=FIXTURE.read_text())
-    first = gh.maintainers("repo")
-    clock.t = NOW + timedelta(minutes=10)
-    route.respond(500)
-    assert gh.maintainers("repo") == first
+    route.respond(text=FIXTURE.read_text(), headers={"ETag": '"v1"'})
+    gh.maintainers("repo")
+    route.respond(**answer)
+    with pytest.raises(GitHubError):
+        gh.maintainers("repo")
+    # The failure also drops the copy a later 304 could have revived.
+    route.respond(304)
+    with pytest.raises(GitHubError):
+        gh.maintainers("repo")
+
+
+@respx.mock
+def test_maintainers_updated_list_replaces_the_old_one(gh):
+    route = respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md")
+    route.respond(text=FIXTURE.read_text(), headers={"ETag": '"v1"'})
+    gh.maintainers("repo")
+    route.respond(
+        text="| Name | GitHub ID |\n| --- | --- |\n"
+        "| A | [@example-one](https://github.com/example-one) |\n",
+        headers={"ETag": '"v2"'},
+    )
+    assert gh.maintainers("repo") == {"example-one"}
 
 
 @respx.mock
@@ -359,33 +382,19 @@ def test_maintainers_rejects_invalid_login_shapes(gh):
 
 
 @respx.mock
-def test_maintainers_stale_served_one_hour_past_ttl_then_raises(gh, clock):
-    route = respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md")
-    route.respond(text=FIXTURE.read_text())
-    first = gh.maintainers("repo")
-    route.respond(500)
-    clock.t = NOW + timedelta(minutes=5, hours=1) - timedelta(seconds=1)
-    assert gh.maintainers("repo") == first
-    clock.t = NOW + timedelta(minutes=5, hours=1)
-    with pytest.raises(GitHubError):
-        gh.maintainers("repo")
-
-
-@respx.mock
-def test_maintainers_stale_refetch_backoff_60_seconds(gh, clock):
-    route = respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md")
-    route.respond(text=FIXTURE.read_text())
-    gh.maintainers("repo")
-    route.respond(500)
-    clock.t = NOW + timedelta(minutes=6)
-    gh.maintainers("repo")
-    assert route.call_count == 2
-    clock.t = NOW + timedelta(minutes=6, seconds=59)
-    gh.maintainers("repo")
-    assert route.call_count == 2
-    clock.t = NOW + timedelta(minutes=7)
-    gh.maintainers("repo")
-    assert route.call_count == 3
+def test_maintainers_reads_only_the_github_id_column_of_a_three_column_table(gh):
+    text = (
+        "| Name | GitHub ID | Company/Organization |\n| --- | --- | --- |\n"
+        "| [@name-cell](https://github.com/name-cell) "
+        "| [@example-one](https://github.com/example-one) "
+        "| [@company-cell](https://github.com/company-cell) |\n"
+        "| B | [@example-two](https://github.com/example-two) | Example |\n"
+        "\nThanks [@someone](https://github.com/someone).\n"
+    )
+    respx.get(f"{API}/repos/example-org/repo/contents/MAINTAINERS.md").respond(
+        text=text
+    )
+    assert gh.maintainers("repo") == {"example-one", "example-two"}
 
 
 @respx.mock

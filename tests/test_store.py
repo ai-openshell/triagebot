@@ -31,7 +31,7 @@ def db(tmp_path: Path) -> str:
 
 
 def test_item_roundtrip(tmp_path):
-    store = Store(db(tmp_path), TEAM_A)
+    store = Store(db(tmp_path), TEAM_A, "C0000000000")
     assert store.get_item("issue:example/repo#1") is None
     item = make_item()
     store.put_item(item)
@@ -43,26 +43,26 @@ def test_item_roundtrip(tmp_path):
 
 def test_claim_event_once(tmp_path):
     path = db(tmp_path)
-    store = Store(path, TEAM_A)
+    store = Store(path, TEAM_A, "C0000000000")
     assert store.claim_event("Ev1") is True
     assert store.claim_event("Ev1") is False
-    assert Store(path, TEAM_A).claim_event("Ev1") is False
+    assert Store(path, TEAM_A, "C0000000000").claim_event("Ev1") is False
 
 
 def test_has_event_reads_without_claiming(tmp_path):
     path = db(tmp_path)
-    store = Store(path, TEAM_A)
+    store = Store(path, TEAM_A, "C0000000000")
     assert store.has_event("Ev1") is False
     assert store.has_event("Ev1") is False  # reading does not record it
     assert store.claim_event("Ev1") is True
     assert store.has_event("Ev1") is True
-    assert Store(path, TEAM_B).has_event("Ev1") is False
+    assert Store(path, TEAM_B, "C0000000000").has_event("Ev1") is False
 
 
 def test_team_isolation(tmp_path):
     path = db(tmp_path)
-    a = Store(path, TEAM_A)
-    b = Store(path, TEAM_B)
+    a = Store(path, TEAM_A, "C0000000000")
+    b = Store(path, TEAM_B, "C0000000000")
     a.put_item(make_item())
     assert b.get_item("issue:example/repo#1") is None
     assert a.claim_event("Ev1") is True
@@ -76,7 +76,7 @@ def test_team_isolation(tmp_path):
 
 
 def test_link_roundtrip_and_delete(tmp_path):
-    store = Store(db(tmp_path), TEAM_A)
+    store = Store(db(tmp_path), TEAM_A, "C0000000000")
     assert store.get_link("U0000000000") is None
     link = Link("U0000000000", "octocat", b"\x00\x01enc")
     store.put_link(link)
@@ -89,7 +89,7 @@ def test_link_roundtrip_and_delete(tmp_path):
 
 
 def test_due_pending_returns_only_past_due(tmp_path):
-    store = Store(db(tmp_path), TEAM_A)
+    store = Store(db(tmp_path), TEAM_A, "C0000000000")
     now = datetime(2026, 1, 1, 12, tzinfo=UTC)
     store.add_pending(
         PendingTriage("late", "C0000000000", "3.3", now - timedelta(minutes=1))
@@ -107,7 +107,7 @@ def test_due_pending_returns_only_past_due(tmp_path):
 
 
 def test_add_pending_replaces_same_key(tmp_path):
-    store = Store(db(tmp_path), TEAM_A)
+    store = Store(db(tmp_path), TEAM_A, "C0000000000")
     now = datetime(2026, 1, 1, tzinfo=UTC)
     store.add_pending(PendingTriage("k", "C0000000000", "1.1", now))
     store.add_pending(PendingTriage("k", "C0000000000", "9.9", now))
@@ -117,7 +117,7 @@ def test_add_pending_replaces_same_key(tmp_path):
 
 
 def test_datetimes_are_aware_utc(tmp_path):
-    store = Store(db(tmp_path), TEAM_A)
+    store = Store(db(tmp_path), TEAM_A, "C0000000000")
     local = timezone(timedelta(hours=5))
     store.add_pending(
         PendingTriage("k", "C0000000000", "1.1", datetime(2026, 1, 1, 5, tzinfo=local))
@@ -128,7 +128,7 @@ def test_datetimes_are_aware_utc(tmp_path):
 
 
 def test_naive_datetimes_rejected(tmp_path):
-    store = Store(db(tmp_path), TEAM_A)
+    store = Store(db(tmp_path), TEAM_A, "C0000000000")
     naive = datetime(2026, 1, 1)
     with pytest.raises(ValueError):
         store.add_pending(PendingTriage("k", "C0000000000", "1.1", naive))
@@ -137,14 +137,14 @@ def test_naive_datetimes_rejected(tmp_path):
 
 
 def test_get_item_by_ts_roundtrip(tmp_path):
-    store = Store(db(tmp_path), TEAM_A)
+    store = Store(db(tmp_path), TEAM_A, "C0000000000")
     item = make_item()
     store.put_item(item)
     assert store.get_item_by_ts(item.channel, item.ts) == item
 
 
 def test_get_item_by_ts_unknown_returns_none(tmp_path):
-    store = Store(db(tmp_path), TEAM_A)
+    store = Store(db(tmp_path), TEAM_A, "C0000000000")
     store.put_item(make_item())
     assert store.get_item_by_ts("C0000000000", "9.9") is None
     assert store.get_item_by_ts("C0000000001", "1700000000.000100") is None
@@ -152,15 +152,15 @@ def test_get_item_by_ts_unknown_returns_none(tmp_path):
 
 def test_get_item_by_ts_respects_team(tmp_path):
     path = db(tmp_path)
-    a = Store(path, TEAM_A)
-    b = Store(path, TEAM_B)
+    a = Store(path, TEAM_A, "C0000000000")
+    b = Store(path, TEAM_B, "C0000000000")
     item = make_item()
     a.put_item(item)
     assert b.get_item_by_ts(item.channel, item.ts) is None
 
 
 def test_get_item_by_ts_follows_updated_ts(tmp_path):
-    store = Store(db(tmp_path), TEAM_A)
+    store = Store(db(tmp_path), TEAM_A, "C0000000000")
     store.put_item(make_item())
     moved = make_item(ts="1700000001.000200")
     store.put_item(moved)
@@ -169,15 +169,15 @@ def test_get_item_by_ts_follows_updated_ts(tmp_path):
 
 
 def test_close_is_idempotent(tmp_path):
-    store = Store(db(tmp_path), TEAM_A)
+    store = Store(db(tmp_path), TEAM_A, "C0000000000")
     store.close()
     store.close()
 
 
 def test_delete_and_clear_respect_team(tmp_path):
     path = db(tmp_path)
-    a = Store(path, TEAM_A)
-    b = Store(path, TEAM_B)
+    a = Store(path, TEAM_A, "C0000000000")
+    b = Store(path, TEAM_B, "C0000000000")
     when = datetime(2020, 1, 1, tzinfo=UTC)
     a.put_link(Link("U0000000000", "octocat", b"tok"))
     a.add_pending(PendingTriage("k", "C0000000000", "1.1", when))
@@ -185,3 +185,27 @@ def test_delete_and_clear_respect_team(tmp_path):
     b.clear_pending("k")
     assert a.get_link("U0000000000") is not None
     assert [p.key for p in a.due_pending(when)] == ["k"]
+
+
+def test_items_and_pending_in_another_channel_are_hidden(tmp_path):
+    path = db(tmp_path)
+    when = datetime(2020, 1, 1, tzinfo=UTC)
+    old = Store(path, TEAM_A, "C0000000000")
+    item = make_item()
+    old.put_item(item)
+    old.add_pending(PendingTriage(item.key, "C0000000000", "1.1", when))
+
+    moved = Store(path, TEAM_A, "C0000000001")
+    assert moved.get_item(item.key) is None
+    assert moved.due_pending(datetime(2021, 1, 1, tzinfo=UTC)) == []
+    assert old.get_item(item.key) == item
+
+
+def test_items_with_data_lists_only_items_holding_that_entry(tmp_path):
+    store = Store(db(tmp_path), TEAM_A, "C0000000000")
+    store.put_item(make_item(key="a", ts="1.1", data={"owed": {"refresh": True}}))
+    store.put_item(make_item(key="b", ts="2.2", data={"title": "x"}))
+    store.put_item(
+        make_item(key="c", ts="3.3", channel="C0000000001", data={"owed": {}})
+    )
+    assert [i.key for i in store.items_with_data("owed")] == ["a"]

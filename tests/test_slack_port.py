@@ -165,3 +165,11 @@ def test_bolt_reply_ephemeral_history_and_bot_app_id():
     assert ephemeral["thread_ts"] == "1.0"
     assert history["limit"] == 5
     assert bots["bot"] == "B0000000000"
+
+
+def test_card_post_and_update_turn_off_slack_auto_parsing():
+    client = _Client()
+    slack = BoltSlack(client)
+    slack.post(CH, Message("t", []))
+    slack.update(CH, "1.1", Message("t", []))
+    assert [kw["parse"] for _, kw in client.calls] == ["none", "none"]

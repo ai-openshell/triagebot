@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import json
+import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -216,3 +218,20 @@ def test_rejects_hostile_input(name):
 def test_rejects_oversized_input():
     with pytest.raises(InvalidEvent, match="event too large"):
         decode(b" " * (1024 * 1024 + 1))
+
+
+def test_declared_protobuf_floor_runs_the_generated_code():
+    root = Path(__file__).parent.parent
+    deps = tomllib.loads((root / "pyproject.toml").read_text())["project"][
+        "dependencies"
+    ]
+    floor = next(d for d in deps if d.startswith("protobuf>=")).removeprefix(
+        "protobuf>="
+    )
+    generated = re.search(
+        r"^# Protobuf Python Version: (\S+)$",
+        Path(envelope_pb2.__file__).read_text(),
+        re.MULTILINE,
+    )
+    assert generated is not None
+    assert tuple(map(int, floor.split("."))) >= tuple(map(int, generated[1].split(".")))

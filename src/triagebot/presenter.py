@@ -7,7 +7,7 @@ from typing import Any, cast
 from triagebot.audit import audit
 from triagebot.config import Config
 from triagebot.render import Message, issue_card, run_notice
-from triagebot.slack_port import MessageGone, RateLimited, SlackPort
+from triagebot.slack_port import MessageGone, RateLimited, SlackError, SlackPort
 from triagebot.status import (
     TERMINAL,
     IssuePhase,
@@ -24,6 +24,9 @@ HELD = "reactions_held"
 # Item.data key: event IDs whose thread reply was posted, so a redelivered
 # event does not reply twice.
 _REPLIED = "replied_events"
+# Item.data key: Slack calls the stored state still owes the message, made by
+# settle(): {"unreact": [emoji], "react": True, "refresh": True, "reply": [text]}.
+OWED = "owed"
 
 
 class RetryLater(Exception):
@@ -74,11 +77,67 @@ class Presenter:
         if not react:
             item.data[HELD] = True
         item.ts = _call(self._slack.post, item.channel, self.render(item))
+        if self._reacting(item):
+            # Owed with the new ts, so a rate limit on the reaction is not
+            # forgotten once a retry finds the message in place.
+            item.data.setdefault(OWED, {})["react"] = True
         self._store.put_item(item)
         if self._reacting(item):
             _call(
                 self._slack.add_reaction, item.channel, item.ts, self._emoji(item.phase)
             )
+            self._paid(item, "react")
+            self._store.put_item(item)
+
+    def _paid(self, item: Item, step: str) -> None:
+        owed = item.data.get(OWED, {})
+        owed.pop(step, None)
+        if not any(owed.values()):
+            item.data.pop(OWED, None)
+
+    def settle(self, item: Item) -> None:
+        """Make the Slack calls the item is owed. Replay-safe; each call that
+        lands is stored as done."""
+        owed = item.data.get(OWED)
+        if not owed:
+            return
+        try:
+            for name in list(owed.get("unreact", ())):
+                self._react(item, add=None, remove=name)
+                owed["unreact"].remove(name)
+            if owed.get("react"):
+                if self._reacting(item):
+                    self._react(item, add=self._emoji(item.phase), remove=None)
+                owed.pop("react", None)
+            if owed.get("refresh"):
+                self._update(item)
+                owed.pop("refresh", None)
+            for text in list(owed.get("reply", ())):
+                self._reply(item, text)
+                owed["reply"].remove(text)
+        finally:
+            if not any(owed.values()):
+                item.data.pop(OWED, None)
+            self._store.put_item(item)
+
+    def settle_owed(self) -> None:
+        """Settle every stored item; the ticker's retry for Slack events,
+        which Slack does not redeliver."""
+        for item in self._store.items_with_data(OWED):
+            try:
+                self.settle(item)
+            except RetryLater:
+                return  # still rate-limited; the next tick tries again
+            except SlackError:
+                # Not a rate limit, so another try would fail the same way.
+                item.data.pop(OWED, None)
+                self._store.put_item(item)
+                audit(
+                    "settle_failed",
+                    user=None,
+                    channel=item.channel,
+                    correlation_id=item.key,
+                )
 
     def audit_event(self, action: str, event_id: str) -> None:
         """Audit a queue event's outcome in the bot's channel."""
@@ -96,6 +155,10 @@ class Presenter:
 
     def reply(self, item: Item, text: str, *, broadcast: bool = False) -> str | None:
         """Reply in the item's thread. Returns None if an unowned thread is gone."""
+        self.settle(item)
+        return self._reply(item, text, broadcast=broadcast)
+
+    def _reply(self, item: Item, text: str, *, broadcast: bool = False) -> str | None:
         try:
             ts = _call(
                 self._slack.reply, item.channel, item.ts, text, broadcast=broadcast
@@ -126,6 +189,7 @@ class Presenter:
                 self._gone(item)
 
     def set_phase(self, item: Item, phase: str) -> None:
+        self.settle(item)
         old = item.phase
         item.phase = phase
         if phase != old and self._reacting(item):
@@ -136,14 +200,17 @@ class Presenter:
         self._store.put_item(item)
 
     def refresh(self, item: Item) -> None:
+        self.settle(item)
+        self._update(item)
+        self._store.put_item(item)
+
+    def _update(self, item: Item) -> None:
         if not item.owned:
             return
-        msg = self.render(item)
         try:
-            _call(self._slack.update, item.channel, item.ts, msg)
+            _call(self._slack.update, item.channel, item.ts, self.render(item))
         except MessageGone:
             self.post(item)
-        self._store.put_item(item)
 
     def restore(self, item: Item) -> None:
         """Un-minimize the item's message."""
@@ -152,21 +219,34 @@ class Presenter:
         item.minimized = False
         self.refresh(item)
 
-    def take_control(self, item: Item, user: str) -> None:
+    def hand_over(self, item: Item, user: str) -> None:
+        """Store that a person took control. No Slack call: settle() removes
+        the bot's reaction and says so in the thread."""
         if item.controller == user:
             return
-        was_reacting = self._reacting(item)
+        owed = item.data.setdefault(OWED, {})
+        if self._reacting(item):
+            owed.setdefault("unreact", []).append(self._emoji(item.phase))
+        owed.setdefault("reply", []).append(f"Handing control to <@{user}>")
         item.controller = user
-        # Stored before any Slack call, so a failed call never leaves the
-        # store saying the bot is in control.
         self._store.put_item(item)
-        if was_reacting:
-            self._react(item, add=None, remove=self._emoji(item.phase))
-        self.reply(item, f"Handing control to <@{user}>")
+
+    def end(self, item: Item, phase: str) -> None:
+        """Store a person's terminal phase. No Slack call: settle() minimizes
+        the message."""
+        item.phase = phase
+        if item.owned and not item.minimized:
+            item.minimized = True
+            item.data.setdefault(OWED, {})["refresh"] = True
         self._store.put_item(item)
+
+    def take_control(self, item: Item, user: str) -> None:
+        self.hand_over(item, user)
+        self.settle(item)
 
     def resume_control(self, item: Item) -> None:
         """Hand control back to the bot and (re-)add the current phase's reaction."""
+        self.settle(item)
         item.controller = BOT
         item.data.pop(HELD, None)
         self._react(item, add=self._emoji(item.phase), remove=None)

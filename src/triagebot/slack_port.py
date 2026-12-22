@@ -91,6 +91,7 @@ class BoltSlack(SlackPort):
             channel=channel,
             text=msg.text,
             attachments=msg.attachments,
+            parse="none",  # no automatic links in the fallback text
             unfurl_links=False,
             unfurl_media=False,
         )
@@ -103,6 +104,7 @@ class BoltSlack(SlackPort):
             ts=ts,
             text=msg.text,
             attachments=msg.attachments,
+            parse="none",  # no automatic links in the fallback text
             unfurl_links=False,
             unfurl_media=False,
         )

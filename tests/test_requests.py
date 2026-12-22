@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+import dataclasses
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -137,7 +138,7 @@ class FakeTokens:
 class Rig:
     def __init__(self, tmp_path):
         self.cfg = _cfg()
-        self.store = Store(str(tmp_path / "db.sqlite"), "T0000000000")
+        self.store = Store(str(tmp_path / "db.sqlite"), "T0000000000", "C0000000000")
         self.slack = FakeSlack()
         self.presenter = Presenter(self.cfg, self.store, self.slack)
         self.gh = FakeGitHub()
@@ -850,3 +851,31 @@ def test_mention_in_unconfigured_channel_ignored(rig, caplog):
     assert rig.slack.calls == []
     assert rig.gh.calls == []
     assert _audits(caplog) == []
+
+
+@pytest.mark.parametrize("text", ["accepted", "triage"])
+def test_card_for_a_repo_removed_from_the_config_changes_no_labels(rig, text):
+    card = rig.card()
+    narrowed = dataclasses.replace(rig.cfg, repos=("triagebot",))
+    requests = Requests(
+        narrowed,
+        rig.store,
+        rig.slack,
+        Presenter(narrowed, rig.store, rig.slack),
+        rig.gh,
+        rig.tokens,
+        lambda: rig.clock,
+    )
+    ts = "2000.000001"
+    requests.on_mention(
+        {
+            "user": USER,
+            "text": f"{BOT_MENTION} {text}",
+            "channel": CH,
+            "ts": ts,
+            "thread_ts": card.ts,
+        }
+    )
+
+    assert rig.gh.calls == []
+    assert rig.reactions_on(ts) == ["thumbsdown"]

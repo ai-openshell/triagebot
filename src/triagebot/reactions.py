@@ -51,11 +51,14 @@ class Reactions:
             return  # a person already has control; nothing to change
         action = "reaction_terminal" if terminal else "reaction_take_control"
         correlation_id = event.get("event_ts") or item.key
+        # Stored first: Slack does not redeliver this event, so a rate limit
+        # below must not lose the person's decision. The ticker settles the rest.
+        if item.controller == BOT:
+            self._presenter.hand_over(item, user)
+        if terminal:
+            self._presenter.end(item, status)
         try:
-            if item.controller == BOT:
-                self._presenter.take_control(item, user)
-            if terminal:
-                self._presenter.set_phase(item, status)
+            self._presenter.settle(item)
         except RetryLater:
             audit(
                 "reaction_rate_limited",

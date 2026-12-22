@@ -39,7 +39,7 @@ def _ref() -> Envelope.IssueRef:
 class Flow:
     def __init__(self, tmp_path):
         cfg = _cfg()
-        self.store = Store(str(tmp_path / "db.sqlite"), cfg.team_id)
+        self.store = Store(str(tmp_path / "db.sqlite"), cfg.team_id, "C0000000000")
         self.slack = FakeSlack()
         self.gh = FakeGitHub()
         tokens = FakeTokens()
