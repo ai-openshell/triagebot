@@ -43,6 +43,8 @@ Run `deploy/pubsub.sh` (usage in its header) with `gcloud` signed in to a Pub/Su
 2. Create an app-level token with `connections:write` and install the app to the workspace.
 3. Put the bot token and the app token in the Secret, and the team, channel, app and bot IDs in the private config.
 4. **Invite the bot to each configured channel yourself** (`/invite @TriageBot`). The bot cannot join a channel: its scopes do not allow it. The bot acts only in channels listed in the config and never looks a channel up by name.
+5. **Add the custom emoji the status reactions use.** The defaults `:waiting-for-someone-to-do-something:` and `:rerunning-once:` are not standard Slack emoji. Add them to the workspace, or name others under `reactions` in the config; the bot cannot add a reaction whose emoji does not exist.
+6. **For each workflow in `find` mode, attach the app's incoming webhook to the channel.** That workflow posts its first notice through the webhook, and the bot adopts the message only if this app's webhook posted it.
 
 ## GitHub App
 
