@@ -26,6 +26,7 @@ _KINDS = {
     "accepted": "accept",
     "triage": "triage",
     "link": "link",
+    "unlink": "unlink",
     "help": "help",
 }
 
@@ -38,7 +39,7 @@ class IssueRef:
 
 @dataclass(frozen=True)
 class Command:
-    kind: Literal["accept", "triage", "link", "help", "unknown"]
+    kind: Literal["accept", "triage", "link", "unlink", "help", "unknown"]
     ref: IssueRef | None = None
     error: str | None = None  # set when the text names something invalid
 
@@ -88,7 +89,7 @@ def parse(text: str, cfg: Config, thread_item: Item | None) -> Command:
     kind = _KINDS.get(words[0])
     if kind is None:
         return Command("unknown")
-    if kind in ("link", "help"):
+    if kind in ("link", "unlink", "help"):
         return Command(kind)
     card = _card_ref(thread_item)
     if kind == "accept":

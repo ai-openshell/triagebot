@@ -89,6 +89,7 @@ OPENSHELL_1234 = IssueRef("openshell", 1234)
         ),
         ("triage 1234 please", None, Command("triage", OPENSHELL_1234)),
         ("link", None, Command("link")),
+        ("unlink", None, Command("unlink")),
         ("<@U0000000000> HELP", None, Command("help")),
         ("<@U0000000000>", None, Command("help")),
         ("", None, Command("help")),

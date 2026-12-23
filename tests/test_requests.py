@@ -34,7 +34,7 @@ NEW_TOKEN = "new-access-token"
 HELP = (
     "Commands: `@TriageBot triage <issue>` (a number, `repo#number` or an issue "
     "URL), `@TriageBot accepted` in a card's thread, `@TriageBot link` to connect "
-    "your GitHub account, `@TriageBot help`."
+    "your GitHub account, `@TriageBot unlink` to disconnect it, `@TriageBot help`."
 )
 
 
@@ -134,6 +134,9 @@ class FakeTokens:
     def save(self, slack_user: str, login: str, ts: TokenSet) -> None:
         self.saved.append((slack_user, login, ts))
 
+    def forget(self, slack_user: str) -> bool:
+        return self.tokens.pop(slack_user, None) is not None
+
 
 class Rig:
     def __init__(self, tmp_path):
@@ -232,7 +235,14 @@ class Rig:
         return [c for c in self.slack.calls if c[0] == method]
 
     def reactions_on(self, ts: str) -> list[str]:
-        return [c[3] for c in self.calls("add_reaction") if c[2] == ts]
+        """The bot's reactions left on the message, in the order added."""
+        left: list[str] = []
+        for c in self.slack.calls:
+            if c[0] == "add_reaction" and c[2] == ts:
+                left.append(c[3])
+            elif c[0] == "remove_reaction" and c[2] == ts and c[3] in left:
+                left.remove(c[3])
+        return left
 
     def replies_in(self, thread_ts: str) -> list[str]:
         return [c[3] for c in self.calls("reply") if c[2] == thread_ts]
@@ -509,13 +519,41 @@ def test_github_error_replies_try_again(rig, caplog, fail):
     assert "github_error" in _actions(caplog)
 
 
+@pytest.mark.parametrize("status", [403, 404])
+def test_refused_label_change_names_the_repo(rig, caplog, status):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    card = rig.card()
+    rig.gh.fail["add_labels"] = GitHubError(status)
+
+    ts = rig.mention("accepted", thread_ts=card.ts)
+
+    assert rig.reactions_on(ts) == ["thumbsdown"]
+    assert rig.replies_in(card.ts) == [
+        "GitHub refused the label change on `openshell`. "
+        "Check that the TriageBot GitHub App is installed on it."
+    ]
+    refused = [a for a in _audits(caplog) if a["action"] == "labels_refused"]
+    assert [a["status"] for a in refused] == [status]
+
+
+def test_github_error_audit_carries_the_status(rig, caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    card = rig.card()
+    rig.gh.fail["add_labels"] = GitHubError(500)
+
+    rig.mention("accepted", thread_ts=card.ts)
+
+    errors = [a for a in _audits(caplog) if a["action"] == "github_error"]
+    assert [a["status"] for a in errors] == [500]
+
+
 def test_invalid_issue_from_client_validation(rig):
     card = rig.card()
     rig.gh.fail["remove_label"] = ValueError("invalid issue number")
 
     ts = rig.mention("accepted", thread_ts=card.ts)
 
-    assert rig.reactions_on(ts) == ["thumbsup", "thumbsdown"]
+    assert rig.reactions_on(ts) == ["thumbsdown"]
     assert rig.replies_in(card.ts) == ["That doesn't look like a valid issue."]
 
 
@@ -681,18 +719,14 @@ def test_link_success_saves_and_replies(rig, caplog):
     ts = rig.mention("link")
 
     assert rig.reactions_on(ts) == ["thumbsup"]
-    assert rig.ephemerals() == [
-        (
-            "ephemeral",
-            CH,
-            USER,
-            "Enter code `ABCD-1234` at https://github.com/login/device",
-            ts,
-        )
+    assert [e[3] for e in rig.ephemerals()] == [
+        "Enter code `ABCD-1234` at https://github.com/login/device",
+        f"Linked <@{USER}> to <https://github.com/maint|@maint>.",
     ]
+    assert {e[1:3] + e[4:] for e in rig.ephemerals()} == {(CH, USER, ts)}
     assert rig.sleeps == [5, 5]
     assert rig.tokens.saved == [(USER, "maint", _token_set())]
-    assert rig.replies_in(ts) == [f"Linked <@{USER}> to @maint."]
+    assert rig.replies_in(ts) == []
     everything = repr(rig.slack.calls) + caplog.text
     for secret in (DEVICE_SECRET, NEW_TOKEN, "refresh-secret-value"):
         assert secret not in everything
@@ -705,10 +739,15 @@ def test_link_refuses_without_triage_access(rig):
     ts = rig.mention("link")
 
     assert rig.tokens.saved == []
-    assert rig.reactions_on(ts) == ["thumbsup", "thumbsdown"]
-    assert rig.replies_in(ts) == [
-        "You need triage access on a configured repository to link."
-    ]
+    assert rig.reactions_on(ts) == ["thumbsdown"]
+    assert rig.replies_in(ts) == []
+    assert rig.ephemerals()[-1] == (
+        "ephemeral",
+        CH,
+        USER,
+        "You need triage access on a configured repository to link.",
+        ts,
+    )
 
 
 @pytest.mark.parametrize(
@@ -724,7 +763,8 @@ def test_link_slow_down_lengthens_interval(rig, slow, expected_sleeps):
 
     assert rig.sleeps == expected_sleeps
     assert rig.tokens.saved == [(USER, "maint", _token_set())]
-    assert rig.replies_in(ts) == [f"Linked <@{USER}> to @maint."]
+    assert rig.replies_in(ts) == []
+    assert rig.ephemerals()[-1][3].startswith(f"Linked <@{USER}> to ")
 
 
 def test_link_slow_down_never_shortens_interval(rig):
@@ -758,7 +798,7 @@ def test_link_expired_code_tells_user(rig, polls):
     ts = rig.mention("link")
 
     assert rig.tokens.saved == []
-    assert rig.reactions_on(ts) == ["thumbsup", "thumbsdown"]
+    assert rig.reactions_on(ts) == ["thumbsdown"]
     assert rig.ephemerals()[-1] == (
         "ephemeral",
         CH,
@@ -775,7 +815,7 @@ def test_link_rejected_new_token_says_linking_failed(rig):
     ts = rig.mention("link")
 
     assert rig.tokens.saved == []
-    assert rig.reactions_on(ts) == ["thumbsup", "thumbsdown"]
+    assert rig.reactions_on(ts) == ["thumbsdown"]
     assert rig.ephemerals()[-1][3] == (
         "Linking failed. `@TriageBot link` to try again."
     )
@@ -786,7 +826,7 @@ def test_link_github_error_tells_user(rig):
 
     ts = rig.mention("link")
 
-    assert rig.reactions_on(ts) == ["thumbsup", "thumbsdown"]
+    assert rig.reactions_on(ts) == ["thumbsdown"]
     assert rig.ephemerals() == [
         (
             "ephemeral",
@@ -816,6 +856,45 @@ def test_second_link_while_polling_is_refused(rig):
     assert len(rig.spawned) == 2
 
 
+# --- unlink -------------------------------------------------------------
+
+
+def test_unlink_forgets_the_link_privately(rig, caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    card = rig.card()
+
+    ts = rig.mention("unlink")
+
+    assert USER not in rig.tokens.tokens
+    assert rig.reactions_on(ts) == ["thumbsup"]
+    assert rig.replies_in(ts) == []
+    assert rig.ephemerals() == [
+        (
+            "ephemeral",
+            CH,
+            USER,
+            "Unlinked your GitHub account. `@TriageBot link` to connect it again.",
+            ts,
+        )
+    ]
+    assert _actions(caplog) == ["request_unlink", "unlinked"]
+
+    rig.mention("accepted", thread_ts=card.ts)
+    assert rig.replies_in(card.ts) == ["Please `@TriageBot link` first."]
+
+
+def test_unlink_without_a_link_says_so(rig, caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    rig.tokens.tokens.clear()
+
+    ts = rig.mention("unlink")
+
+    assert rig.ephemerals() == [
+        ("ephemeral", CH, USER, "No GitHub account is linked.", ts)
+    ]
+    assert _actions(caplog) == ["request_unlink"]
+
+
 # --- help, unknown, channel ---------------------------------------------
 
 
@@ -823,7 +902,8 @@ def test_help_replies_with_commands(rig, caplog):
     caplog.set_level(logging.INFO, logger="triagebot.audit")
     ts = rig.mention("help")
 
-    assert rig.replies_in(ts) == [HELP]
+    assert rig.replies_in(ts) == []
+    assert rig.ephemerals() == [("ephemeral", CH, USER, HELP, ts)]
     assert _actions(caplog) == ["request_help"]
 
 

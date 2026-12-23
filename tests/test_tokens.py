@@ -59,6 +59,16 @@ def test_access_token_none_without_link(env):
     assert env[4].access_token("U0000000000") is None
 
 
+def test_forget_deletes_link_and_cached_token(env):
+    _, store, _, _, tokens = env
+    tokens.save("U0000000000", "maint", tokenset("a1", "r1"))
+
+    assert tokens.forget("U0000000000") is True
+    assert store.get_link("U0000000000") is None
+    assert tokens.access_token("U0000000000") is None
+    assert tokens.forget("U0000000000") is False
+
+
 def test_tokens_refresh_rotates_stored_refresh_token(env):
     _, store, gh, clock, tokens = env
     tokens.save("U0000000000", "example-maintainer-1", tokenset("at1", "rt1"))
