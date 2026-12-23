@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Carry out @mention requests: authorize the person, change labels as them, answer."""
 
+import contextlib
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -48,6 +49,11 @@ LINK_IN_PROGRESS = "A link is already in progress."
 LINK_NO_ACCESS = "You need triage access on a configured repository to link."
 LINK_FAILED = "Linking failed. `@TriageBot link` to try again."
 NOT_FOUND = "I can't find that issue."
+LABELS_REFUSED = (
+    "GitHub refused the label change on `{repo}`. "
+    "Check that the TriageBot GitHub App is installed on it."
+)
+_REFUSED_STATUSES = (403, 404)
 
 
 def _daemon(fn: Callable[[], None]) -> None:
@@ -73,10 +79,11 @@ class _LinkFailed(Exception):
 
 
 class _Refused(Exception):
-    def __init__(self, text: str, action: str | None):
+    def __init__(self, text: str, action: str | None, status: int | None = None):
         super().__init__(action or "refused")
         self.text = text
         self.action = action
+        self.status = status
 
 
 class Requests:
@@ -171,7 +178,7 @@ class Requests:
 
     def _run(self, cmd: Command, req: _Request) -> None:
         if cmd.kind == "help":
-            self._reply(req, HELP)
+            self._ephemeral(req, HELP)
             return
         if cmd.kind == "unknown" or cmd.error is not None:
             self._refuse(req, cmd.error or UNKNOWN)
@@ -187,7 +194,7 @@ class Requests:
                 self._triage(req, cmd.ref)
         except _Refused as r:
             if r.action is not None:
-                self._audit(r.action, req)
+                self._audit(r.action, req, r.status)
             self._refuse(req, r.text)
         except AuthExpired:
             self._audit("auth_expired", req)
@@ -196,8 +203,11 @@ class Requests:
         except NotFound:
             self._audit("issue_not_found", req)
             self._refuse(req, NOT_FOUND)
-        except (TokenKeyMismatch, GitHubError):
+        except TokenKeyMismatch:
             self._audit("github_error", req)
+            self._refuse(req, TRY_AGAIN)
+        except GitHubError as e:
+            self._audit("github_error", req, e.status)
             self._refuse(req, TRY_AGAIN)
         except ValueError:
             self._refuse(req, INVALID_ISSUE)
@@ -231,8 +241,8 @@ class Requests:
         token, login = self._authorize(req, ref.repo)
         self._react(req, THUMBS_UP)
         # Add first, so a failure in between never leaves neither label.
-        self._gh.add_labels(token, ref.repo, ref.number, [LABEL_ACCEPTED])
-        self._gh.remove_label(token, ref.repo, ref.number, LABEL_TRIAGE_NEEDED)
+        self._add_label(token, ref, LABEL_ACCEPTED)
+        self._remove_label(token, ref, LABEL_TRIAGE_NEEDED)
         self._audit_labels(req, ref)
         self._reply(req, f"Accepted by <@{req.user}> (@{login})")
         self._resume(_key(ref))
@@ -270,8 +280,8 @@ class Requests:
         self._resume(key)
 
     def _flip(self, token: str, ref: IssueRef, req: _Request) -> None:
-        self._gh.remove_label(token, ref.repo, ref.number, LABEL_TRIAGE_NEEDED)
-        self._gh.add_labels(token, ref.repo, ref.number, [LABEL_TRIAGE_NEEDED])
+        self._remove_label(token, ref, LABEL_TRIAGE_NEEDED)
+        self._add_label(token, ref, LABEL_TRIAGE_NEEDED)
         self._audit_labels(req, ref)
         self._store.add_pending(
             PendingTriage(
@@ -281,6 +291,27 @@ class Requests:
                 due=self._now() + PENDING_TIMEOUT,
             )
         )
+
+    def _add_label(self, token: str, ref: IssueRef, label: str) -> None:
+        with self._label_change(ref):
+            self._gh.add_labels(token, ref.repo, ref.number, [label])
+
+    def _remove_label(self, token: str, ref: IssueRef, label: str) -> None:
+        with self._label_change(ref):
+            self._gh.remove_label(token, ref.repo, ref.number, label)
+
+    @contextlib.contextmanager
+    def _label_change(self, ref: IssueRef) -> Iterator[None]:
+        # GitHub answers 403 or 404 to a write the token may not make, most
+        # often because the GitHub App is not installed on the repository.
+        try:
+            yield
+        except GitHubError as e:
+            if e.status not in _REFUSED_STATUSES:
+                raise
+            raise _Refused(
+                LABELS_REFUSED.format(repo=ref.repo), "labels_refused", e.status
+            ) from None
 
     def _resume(self, key: str) -> None:
         # Re-read: an event may have changed the item while GitHub was called.
@@ -305,8 +336,7 @@ class Requests:
                 code = self._gh.start_device_flow()
             except GitHubError:
                 self._audit("github_error", req)
-                self._react(req, THUMBS_DOWN)
-                self._ephemeral(req, TRY_AGAIN)
+                self._refuse_privately(req, TRY_AGAIN)
                 return
             self._ephemeral(
                 req, f"Enter code `{code.user_code}` at {code.verification_uri}"
@@ -358,12 +388,13 @@ class Requests:
             self._can_triage(token_set.access_token, r) for r in self._cfg.repos
         ):
             self._audit("link_refused", req)
-            self._react(req, THUMBS_DOWN)
-            self._reply(req, LINK_NO_ACCESS)
+            self._refuse_privately(req, LINK_NO_ACCESS)
             return
         self._tokens.save(req.user, login, token_set)
         self._audit("linked", req)
-        self._reply(req, f"Linked <@{req.user}> to @{login}.")
+        self._ephemeral(
+            req, f"Linked <@{req.user}> to <https://github.com/{login}|@{login}>."
+        )
 
     def _can_triage(self, token: str, repo: str) -> bool:
         try:
@@ -385,12 +416,13 @@ class Requests:
 
     # --- Slack helpers --------------------------------------------------
 
-    def _audit(self, action: str, req: _Request) -> None:
+    def _audit(self, action: str, req: _Request, status: int | None = None) -> None:
         audit(
             action,
             user=req.user,
             channel=req.channel,
             correlation_id=req.correlation_id,
+            status=status,
         )
 
     def _reply(self, req: _Request, text: str) -> None:
@@ -402,12 +434,17 @@ class Requests:
     def _react(self, req: _Request, name: str) -> None:
         self._slack.add_reaction(req.channel, req.ts, name)
 
-    def _refuse(self, req: _Request, text: str) -> None:
+    def _thumbs_down(self, req: _Request) -> None:
+        # One verdict per request: the thumbs-up from starting on it goes.
         self._react(req, THUMBS_DOWN)
+        self._slack.remove_reaction(req.channel, req.ts, THUMBS_UP)
+
+    def _refuse(self, req: _Request, text: str) -> None:
+        self._thumbs_down(req)
         self._reply(req, text)
 
     def _refuse_privately(self, req: _Request, text: str) -> None:
-        self._react(req, THUMBS_DOWN)
+        self._thumbs_down(req)
         self._ephemeral(req, text)
 
     def _audit_labels(self, req: _Request, ref: IssueRef) -> None:
