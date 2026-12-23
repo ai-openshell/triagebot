@@ -1,0 +1,12 @@
+# The files deploy/build.sh uploads to Cloud Build: what deploy/Dockerfile copies.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!src/**
+!deploy/
+deploy/*
+!deploy/Dockerfile
+# Last, so files git ignores (caches, local data) stay out of the upload.
+#!include:.gitignore
