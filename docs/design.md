@@ -121,14 +121,14 @@ TriageBot stores item → `ts` (an item is `repo#issue` or a run ID), processed 
 
 ## Commands and identity
 
-Requests are @mentions, so the channel sees who asked: `@TriageBot triage <issue>`, `@TriageBot accepted` (in a card's thread), `@TriageBot link`, `@TriageBot help`. A bare issue number means `ai-openshell/openshell`; other repos need a URL or `repo#number`. TriageBot listens to anyone in its channels and answers in the request's thread.
+Requests are @mentions, so the channel sees who asked: `@TriageBot triage <issue>`, `@TriageBot accepted` (in a card's thread), `@TriageBot link`, `@TriageBot help`. A bare issue number means `ai-openshell/openshell`; other repos need a URL or `repo#number`. TriageBot listens to anyone in its channels and answers in the request's thread. Replies to `help` and `link` are visible only to the person who asked (ephemeral).
 
 **Linking:**
 
-1. A person sends `@TriageBot link`. TriageBot replies with a GitHub device-flow code visible only to them (ephemeral).
+1. A person sends `@TriageBot link`. TriageBot replies with a GitHub device-flow code.
 2. They enter it at github.com/login/device and approve.
 3. TriageBot reads their GitHub username and their permissions on each configured repo. It links them only if they can change labels (triage role or higher) on at least one; otherwise it refuses and says why.
-4. TriageBot stores the GitHub App user token (refresh token valid 6 months) and Slack ID → GitHub username.
+4. TriageBot stores the GitHub App user token (refresh token valid 6 months) and Slack ID → GitHub username, and confirms with a link to the GitHub profile.
 
 **Acting:** before each label change, TriageBot checks that the repo is in its config, and that the requester's GitHub profile is linked in that repo's `MAINTAINERS.md` on `main` and can change its labels. It asks GitHub each time and refuses if GitHub doesn't answer. It then makes the change with their token, so GitHub records it as theirs. The App requests only `issues: write`. TriageBot adds 👍 to a request it is acting on, then replies in thread naming the change and the maintainer it acted for ("Accepted by @person") and updates the item's reactions. On refusal it adds 👎 and replies with the reason (not linked, not a maintainer of that repo, or no permission).
 

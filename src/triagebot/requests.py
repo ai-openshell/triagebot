@@ -171,7 +171,7 @@ class Requests:
 
     def _run(self, cmd: Command, req: _Request) -> None:
         if cmd.kind == "help":
-            self._reply(req, HELP)
+            self._ephemeral(req, HELP)
             return
         if cmd.kind == "unknown" or cmd.error is not None:
             self._refuse(req, cmd.error or UNKNOWN)
@@ -358,12 +358,13 @@ class Requests:
             self._can_triage(token_set.access_token, r) for r in self._cfg.repos
         ):
             self._audit("link_refused", req)
-            self._react(req, THUMBS_DOWN)
-            self._reply(req, LINK_NO_ACCESS)
+            self._refuse_privately(req, LINK_NO_ACCESS)
             return
         self._tokens.save(req.user, login, token_set)
         self._audit("linked", req)
-        self._reply(req, f"Linked <@{req.user}> to @{login}.")
+        self._ephemeral(
+            req, f"Linked <@{req.user}> to <https://github.com/{login}|@{login}>."
+        )
 
     def _can_triage(self, token: str, repo: str) -> bool:
         try:
