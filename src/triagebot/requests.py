@@ -36,7 +36,7 @@ THUMBS_DOWN = "thumbsdown"
 HELP = (
     "Commands: `@TriageBot triage <issue>` (a number, `repo#number` or an issue "
     "URL), `@TriageBot accepted` in a card's thread, `@TriageBot link` to connect "
-    "your GitHub account, `@TriageBot help`."
+    "your GitHub account, `@TriageBot unlink` to disconnect it, `@TriageBot help`."
 )
 UNKNOWN = "I don't know that command. Try `@TriageBot help`."
 NOT_LINKED = "Please `@TriageBot link` first."
@@ -49,6 +49,8 @@ LINK_IN_PROGRESS = "A link is already in progress."
 LINK_NO_ACCESS = "You need triage access on a configured repository to link."
 LINK_FAILED = "Linking failed. `@TriageBot link` to try again."
 NOT_FOUND = "I can't find that issue."
+UNLINKED = "Unlinked your GitHub account. `@TriageBot link` to connect it again."
+NOTHING_TO_UNLINK = "No GitHub account is linked."
 LABELS_REFUSED = (
     "GitHub refused the label change on `{repo}`. "
     "Check that the TriageBot GitHub App is installed on it."
@@ -185,6 +187,9 @@ class Requests:
             return
         if cmd.kind == "link":
             self._link(req)
+            return
+        if cmd.kind == "unlink":
+            self._unlink(req)
             return
         assert cmd.ref is not None
         try:
@@ -346,6 +351,14 @@ class Requests:
         finally:
             if not spawned:
                 self._done_linking(req.user)
+
+    def _unlink(self, req: _Request) -> None:
+        self._react(req, THUMBS_UP)
+        if self._tokens.forget(req.user):
+            self._audit("unlinked", req)
+            self._ephemeral(req, UNLINKED)
+        else:
+            self._ephemeral(req, NOTHING_TO_UNLINK)
 
     def _poll(self, req: _Request, code: DeviceCode) -> None:
         try:

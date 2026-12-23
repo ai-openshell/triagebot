@@ -34,7 +34,7 @@ NEW_TOKEN = "new-access-token"
 HELP = (
     "Commands: `@TriageBot triage <issue>` (a number, `repo#number` or an issue "
     "URL), `@TriageBot accepted` in a card's thread, `@TriageBot link` to connect "
-    "your GitHub account, `@TriageBot help`."
+    "your GitHub account, `@TriageBot unlink` to disconnect it, `@TriageBot help`."
 )
 
 
@@ -133,6 +133,9 @@ class FakeTokens:
 
     def save(self, slack_user: str, login: str, ts: TokenSet) -> None:
         self.saved.append((slack_user, login, ts))
+
+    def forget(self, slack_user: str) -> bool:
+        return self.tokens.pop(slack_user, None) is not None
 
 
 class Rig:
@@ -851,6 +854,45 @@ def test_second_link_while_polling_is_refused(rig):
     rig.spawned[0]()
     rig.mention("link")
     assert len(rig.spawned) == 2
+
+
+# --- unlink -------------------------------------------------------------
+
+
+def test_unlink_forgets_the_link_privately(rig, caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    card = rig.card()
+
+    ts = rig.mention("unlink")
+
+    assert USER not in rig.tokens.tokens
+    assert rig.reactions_on(ts) == ["thumbsup"]
+    assert rig.replies_in(ts) == []
+    assert rig.ephemerals() == [
+        (
+            "ephemeral",
+            CH,
+            USER,
+            "Unlinked your GitHub account. `@TriageBot link` to connect it again.",
+            ts,
+        )
+    ]
+    assert _actions(caplog) == ["request_unlink", "unlinked"]
+
+    rig.mention("accepted", thread_ts=card.ts)
+    assert rig.replies_in(card.ts) == ["Please `@TriageBot link` first."]
+
+
+def test_unlink_without_a_link_says_so(rig, caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    rig.tokens.tokens.clear()
+
+    ts = rig.mention("unlink")
+
+    assert rig.ephemerals() == [
+        ("ephemeral", CH, USER, "No GitHub account is linked.", ts)
+    ]
+    assert _actions(caplog) == ["request_unlink"]
 
 
 # --- help, unknown, channel ---------------------------------------------
