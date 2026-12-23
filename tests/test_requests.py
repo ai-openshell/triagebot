@@ -681,18 +681,14 @@ def test_link_success_saves_and_replies(rig, caplog):
     ts = rig.mention("link")
 
     assert rig.reactions_on(ts) == ["thumbsup"]
-    assert rig.ephemerals() == [
-        (
-            "ephemeral",
-            CH,
-            USER,
-            "Enter code `ABCD-1234` at https://github.com/login/device",
-            ts,
-        )
+    assert [e[3] for e in rig.ephemerals()] == [
+        "Enter code `ABCD-1234` at https://github.com/login/device",
+        f"Linked <@{USER}> to <https://github.com/maint|@maint>.",
     ]
+    assert {e[1:3] + e[4:] for e in rig.ephemerals()} == {(CH, USER, ts)}
     assert rig.sleeps == [5, 5]
     assert rig.tokens.saved == [(USER, "maint", _token_set())]
-    assert rig.replies_in(ts) == [f"Linked <@{USER}> to @maint."]
+    assert rig.replies_in(ts) == []
     everything = repr(rig.slack.calls) + caplog.text
     for secret in (DEVICE_SECRET, NEW_TOKEN, "refresh-secret-value"):
         assert secret not in everything
@@ -706,9 +702,14 @@ def test_link_refuses_without_triage_access(rig):
 
     assert rig.tokens.saved == []
     assert rig.reactions_on(ts) == ["thumbsup", "thumbsdown"]
-    assert rig.replies_in(ts) == [
-        "You need triage access on a configured repository to link."
-    ]
+    assert rig.replies_in(ts) == []
+    assert rig.ephemerals()[-1] == (
+        "ephemeral",
+        CH,
+        USER,
+        "You need triage access on a configured repository to link.",
+        ts,
+    )
 
 
 @pytest.mark.parametrize(
@@ -724,7 +725,8 @@ def test_link_slow_down_lengthens_interval(rig, slow, expected_sleeps):
 
     assert rig.sleeps == expected_sleeps
     assert rig.tokens.saved == [(USER, "maint", _token_set())]
-    assert rig.replies_in(ts) == [f"Linked <@{USER}> to @maint."]
+    assert rig.replies_in(ts) == []
+    assert rig.ephemerals()[-1][3].startswith(f"Linked <@{USER}> to ")
 
 
 def test_link_slow_down_never_shortens_interval(rig):
@@ -823,7 +825,8 @@ def test_help_replies_with_commands(rig, caplog):
     caplog.set_level(logging.INFO, logger="triagebot.audit")
     ts = rig.mention("help")
 
-    assert rig.replies_in(ts) == [HELP]
+    assert rig.replies_in(ts) == []
+    assert rig.ephemerals() == [("ephemeral", CH, USER, HELP, ts)]
     assert _actions(caplog) == ["request_help"]
 
 
