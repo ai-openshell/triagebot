@@ -383,7 +383,7 @@ def test_non_maintainer_with_write_access_is_refused(rig):
         ),
     ],
 )
-@pytest.mark.parametrize("command", ["accepted", "triage", "triage 7"])
+@pytest.mark.parametrize("command", ["accepted", "triage"])
 def test_refusals_make_no_label_calls(rig, caplog, setup, action, text, command):
     caplog.set_level(logging.INFO, logger="triagebot.audit")
     card = rig.card()
@@ -854,6 +854,31 @@ def test_second_link_while_polling_is_refused(rig):
     rig.spawned[0]()
     rig.mention("link")
     assert len(rig.spawned) == 2
+
+
+# --- triage and threads -------------------------------------------------
+
+
+def test_triage_naming_an_issue_in_a_card_thread_is_refused(rig):
+    card = rig.card()
+
+    ts = rig.mention("triage 7", thread_ts=card.ts)
+
+    assert rig.reactions_on(ts) == ["thumbsdown"]
+    assert rig.replies_in(card.ts) == [
+        "In this thread, send `@TriageBot triage` with no issue."
+    ]
+    assert rig.gh.calls == []
+
+
+def test_triage_in_an_unrelated_thread_points_to_the_channel(rig):
+    ts = rig.mention("triage 1234", thread_ts="1000.999999")
+
+    assert rig.reactions_on(ts) == ["thumbsdown"]
+    assert rig.replies_in("1000.999999") == [
+        "Send `@TriageBot triage <issue>` in the channel, not in a thread."
+    ]
+    assert rig.gh.calls == []
 
 
 # --- unlink -------------------------------------------------------------

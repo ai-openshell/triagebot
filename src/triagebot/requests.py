@@ -136,7 +136,12 @@ class Requests:
         try:
             if thread_ts:
                 req.thread_item = self._store.get_item_by_ts(channel, thread_ts)
-            cmd = parse(event.get("text") or "", self._cfg, req.thread_item)
+            cmd = parse(
+                event.get("text") or "",
+                self._cfg,
+                req.thread_item,
+                in_thread=thread_ts is not None,
+            )
             self._audit(f"request_{cmd.kind}", req)
             self._run(cmd, req)
         except (RetryLater, SlackError):

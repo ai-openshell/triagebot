@@ -121,7 +121,7 @@ TriageBot stores item → `ts` (an item is `repo#issue` or a run ID), processed 
 
 ## Commands and identity
 
-Requests are @mentions, so the channel sees who asked: `@TriageBot triage <issue>`, `@TriageBot accepted` (in a card's thread), `@TriageBot link`, `@TriageBot unlink`, `@TriageBot help`. A bare issue number means `ai-openshell/openshell`; other repos need a URL or `repo#number`. TriageBot listens to anyone in its channels and answers in the request's thread. Replies to `help`, `link` and `unlink` are visible only to the person who asked (ephemeral).
+Requests are @mentions, so the channel sees who asked: `@TriageBot triage <issue>`, `@TriageBot accepted` (in a card's thread), `@TriageBot link`, `@TriageBot unlink`, `@TriageBot help`. A bare issue number means `ai-openshell/openshell`; other repos need a URL or `repo#number`. `triage <issue>` is accepted only in the channel. In an issue card's thread a bare `triage` means that card's issue; in any other thread `triage` is refused. TriageBot listens to anyone in its channels and answers in the request's thread. Replies to `help`, `link` and `unlink` are visible only to the person who asked (ephemeral).
 
 **Linking:**
 
