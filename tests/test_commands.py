@@ -81,7 +81,14 @@ OPENSHELL_1234 = IssueRef("openshell", 1234)
             ),
         ),
         ("triage", CARD, Command("triage", IssueRef("openshell", 42))),
-        ("triage 7", CARD, Command("triage", IssueRef("openshell", 7))),
+        (
+            "triage 7",
+            CARD,
+            Command(
+                "triage",
+                error="In this thread, send `@TriageBot triage` with no issue.",
+            ),
+        ),
         (
             "triage",
             None,
@@ -89,6 +96,7 @@ OPENSHELL_1234 = IssueRef("openshell", 1234)
         ),
         ("triage 1234 please", None, Command("triage", OPENSHELL_1234)),
         ("link", None, Command("link")),
+        ("unlink", None, Command("unlink")),
         ("<@U0000000000> HELP", None, Command("help")),
         ("<@U0000000000>", None, Command("help")),
         ("", None, Command("help")),
@@ -164,6 +172,14 @@ def test_parse_run_thread_is_not_a_card():
     assert parse("accepted", _cfg(), run) == Command(
         "accept", error="Reply `@TriageBot accepted` in the issue's thread."
     )
-    assert parse("triage", _cfg(), run) == Command(
-        "triage", error="Say which issue: `@TriageBot triage 1234`"
+    assert parse("triage", _cfg(), run) == Command("triage", error=IN_CHANNEL)
+
+
+IN_CHANNEL = "Send `@TriageBot triage <issue>` in the channel, not in a thread."
+
+
+@pytest.mark.parametrize("text", ["triage", "triage 1234"])
+def test_parse_triage_in_an_unrelated_thread_points_to_the_channel(text):
+    assert parse(text, _cfg(), None, in_thread=True) == Command(
+        "triage", error=IN_CHANNEL
     )
