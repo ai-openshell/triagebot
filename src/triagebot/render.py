@@ -15,6 +15,8 @@ _BOLD = re.compile(r"\*\*(.+?)\*\*")
 _HEADER = re.compile(r"^#{1,6}[ \t]+(.+?)[ \t]*$", re.MULTILINE)
 _UNSAFE_URL = re.compile(r"[\s<>|]")
 _PLACEHOLDER = re.compile(r"\x00(\d+)\x00")
+_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
+_SLACK_USER = re.compile(r"[UW][A-Z0-9]+")
 
 
 @dataclass(frozen=True)
@@ -81,13 +83,29 @@ def _attachment(bar: Bar, blocks: list[dict]) -> list[dict]:
     return [{"color": BAR_HEX[bar], "blocks": blocks}]
 
 
+def _name_actor(status_esc: str, item_data: dict) -> tuple[str, str]:
+    """The status line for the message text and for the card.
+
+    The text mentions the actor's Slack account; the card links the GitHub handle.
+    """
+    login = item_data.get("actor") or ""
+    handle = f"@{login}"
+    if not _LOGIN.fullmatch(login) or handle not in status_esc:
+        return status_esc, status_esc
+    card = status_esc.replace(handle, link(f"{_GITHUB_PREFIX}{login}", handle), 1)
+    slack = item_data.get("actor_slack") or ""
+    if not _SLACK_USER.fullmatch(slack):
+        return status_esc, card
+    return status_esc.replace(handle, f"<@{slack}>", 1), card
+
+
 def issue_card(item_data: dict, bar: Bar, status_line: str, minimized: bool) -> Message:
     ref = f"{item_data['repo']}#{item_data['number']}"
     ref_esc = _clip(ref, 200)
     title_esc = _clip(item_data["title"], 1000)
-    status_esc = _clip(status_line, 500)
+    status_text, status_esc = _name_actor(_clip(status_line, 500), item_data)
     header = f"*{link(item_data['url'], ref_esc)}  {title_esc}*"
-    text = f"{ref_esc} {title_esc} — {status_esc}"
+    text = f"{ref_esc} {title_esc} — {status_text}"
     if minimized:
         blocks = [_section(f"{header} · {status_esc}")]
         return Message(text, _attachment(bar, blocks))

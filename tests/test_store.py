@@ -88,6 +88,19 @@ def test_link_roundtrip_and_delete(tmp_path):
     assert store.get_link("U0000000000") is None
 
 
+def test_slack_user_for_a_github_login(tmp_path):
+    store = Store(db(tmp_path), TEAM_A, "C0000000000")
+    store.put_link(Link("U0000000002", "Octocat", b"x"))
+    store.put_link(Link("U0000000001", "octocat", b"x"))
+
+    assert store.slack_user_for("octocat") == "U0000000001"
+    assert store.slack_user_for("hubot") is None
+    assert (
+        Store(db(tmp_path), "T0000000009", "C0000000000").slack_user_for("octocat")
+        is None
+    )
+
+
 def test_due_pending_returns_only_past_due(tmp_path):
     store = Store(db(tmp_path), TEAM_A, "C0000000000")
     now = datetime(2026, 1, 1, 12, tzinfo=UTC)

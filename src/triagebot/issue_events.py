@@ -59,6 +59,7 @@ class IssueEvents:
             # The request carries labels only; open or closed stays as stored.
             data["state"] = item.data.get("state") or "open"
             data["actor"] = item.data.get("actor")
+            data["actor_slack"] = item.data.get("actor_slack")
         if item is None:
             item = Item(
                 key=key,

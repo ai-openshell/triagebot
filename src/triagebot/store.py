@@ -218,6 +218,16 @@ class Store:
             return None
         return Link(row[0], row[1], bytes(row[2]))
 
+    def slack_user_for(self, github_login: str) -> str | None:
+        """A Slack user linked to this GitHub login, if any."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT slack_user FROM links WHERE team_id = ? "
+                "AND github_login = ? COLLATE NOCASE ORDER BY slack_user LIMIT 1",
+                (self._team, github_login),
+            ).fetchone()
+        return row[0] if row else None
+
     def delete_link(self, slack_user: str) -> None:
         with self._lock, self._db:
             self._db.execute(

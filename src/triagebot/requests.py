@@ -267,6 +267,7 @@ class Requests:
         self._reply(req, f"Accepted by <@{req.user}> (@{login})")
         self._decided(
             ref,
+            req,
             login,
             add=[LABEL_ACCEPTED],
             remove=[LABEL_TRIAGE_NEEDED, LABEL_VALIDATED, LABEL_READY_FOR_HUMAN],
@@ -285,13 +286,20 @@ class Requests:
         self._reply(req, f"Validated by <@{req.user}> (@{login})")
         self._decided(
             ref,
+            req,
             login,
             add=[LABEL_VALIDATED, LABEL_READY_FOR_HUMAN],
             remove=[LABEL_TRIAGE_NEEDED],
         )
 
     def _decided(
-        self, ref: IssueRef, login: str, *, add: list[str], remove: list[str]
+        self,
+        ref: IssueRef,
+        req: _Request,
+        login: str,
+        *,
+        add: list[str],
+        remove: list[str],
     ) -> None:
         """Show on the card the label changes GitHub has just confirmed."""
         key = _key(ref)
@@ -302,7 +310,7 @@ class Requests:
         labels = [x for x in item.data.get("labels") or [] if x not in remove]
         labels += [x for x in add if x not in labels]
         self._presenter.issue_state(
-            item, item.data.get("state") or "open", labels, login
+            item, item.data.get("state") or "open", labels, login, req.user
         )
 
     # --- triage ---------------------------------------------------------

@@ -188,7 +188,7 @@ Opened by @jdoe · 2h ago · area:build  topic:dx
 Status: waiting for a maintainer's decision
 ```
 
-The status line reads: triage running → waiting for a maintainer's decision → accepted by @person, validated by @person, or closed.
+The status line reads: triage running → waiting for a maintainer's decision → accepted by @person, validated by @person, or closed. On the card, @person is the GitHub handle, linked to the GitHub profile. In the message text it is a Slack mention when TriageBot knows the person's Slack account, from the request or from a linked account with that login.
 
 Bar, first match wins: `state:accepted` → green; closed → grey; `state:validated` → amber; anything else → red. Accepted outranks closed because it is the weightier decision and closing is trivially reversed.
 

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 import re
 
+import pytest
+
 from triagebot.render import issue_card, link, markdown_reply, run_notice
 from triagebot.status import BAR_HEX
 
@@ -74,6 +76,33 @@ def test_issue_card_minimized_is_one_section():
     assert blocks[0]["text"]["type"] == "mrkdwn"
     assert blocks[0]["text"]["text"].endswith(" · accepted by @maint")
     assert msg.attachments[0]["color"] == BAR_HEX["green"]
+
+
+def test_card_mentions_the_actor_in_text_and_links_the_handle_on_the_card():
+    item = {**ITEM, "actor": "maint", "actor_slack": "U0000000000"}
+    for minimized in (True, False):
+        msg = issue_card(item, "green", "accepted by @maint", minimized=minimized)
+        assert msg.text.endswith(" — accepted by <@U0000000000>")
+        last = _texts(msg)[-1]
+        assert last.endswith("accepted by <https://github.com/maint|@maint>")
+        assert "<@" not in last
+
+
+def test_card_without_a_slack_user_keeps_the_handle_in_text():
+    msg = issue_card({**ITEM, "actor": "maint"}, "green", "accepted by @maint", True)
+    assert msg.text.endswith(" — accepted by @maint")
+    assert _texts(msg)[0].endswith("accepted by <https://github.com/maint|@maint>")
+
+
+@pytest.mark.parametrize(
+    ("actor", "slack"),
+    [("a|b", "U0000000000"), ("<!here>", "U0000000000"), ("maint", "!channel")],
+)
+def test_card_never_builds_markup_from_a_malformed_actor(actor, slack):
+    item = {**ITEM, "actor": actor, "actor_slack": slack}
+    msg = issue_card(item, "green", f"accepted by @{actor}", minimized=True)
+    assert "<@" not in msg.text and "<!" not in msg.text
+    assert "<!" not in _texts(msg)[0]
 
 
 def test_card_escapes_angle_brackets_in_title():

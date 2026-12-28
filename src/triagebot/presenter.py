@@ -224,12 +224,24 @@ class Presenter:
         self._store.put_item(item)
 
     def issue_state(
-        self, item: Item, state: str, labels: list[str], actor: str | None
+        self,
+        item: Item,
+        state: str,
+        labels: list[str],
+        actor: str | None,
+        actor_slack: str | None = None,
     ) -> None:
-        """Show an issue's confirmed GitHub state on its card."""
+        """Show an issue's confirmed GitHub state on its card.
+
+        actor is a GitHub login; actor_slack is that person's Slack user, looked
+        up from the linked accounts when not given.
+        """
         item.data["labels"] = labels
         item.data["state"] = state
         item.data["actor"] = actor
+        if actor and not actor_slack:
+            actor_slack = self._store.slack_user_for(actor)
+        item.data["actor_slack"] = actor_slack if actor else None
         phase = issue_phase_after_state_change(
             cast(IssuePhase, item.phase), state, labels
         )

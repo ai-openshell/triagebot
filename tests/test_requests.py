@@ -929,6 +929,8 @@ def test_accept_updates_the_card_at_once(rig):
     item = rig.store.get_item(card.key)
     assert item.data["labels"] == ["state:accepted"]
     assert item.data["actor"] == "maint"
+    assert item.data["actor_slack"] == USER
+    assert f"accepted by <@{USER}>" in rig.slack.messages[(CH, card.ts)]["text"]
     assert (item.phase, item.minimized) == ("done", True)
 
 
