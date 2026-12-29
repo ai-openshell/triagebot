@@ -12,6 +12,7 @@ from triagebot.github import (
     AuthExpired,
     DeviceCode,
     GitHubError,
+    Issue,
     NotFound,
     SlowDown,
     TokenSet,
@@ -68,6 +69,7 @@ class FakeGitHub:
             (NEW_TOKEN, "triagebot"),
         }
         self.prs: set[tuple[str, int]] = set()
+        self.labels: dict[tuple[str, int], set[str]] = {}
         self.fail: dict[str, Exception] = {}
         self.device = DeviceCode(
             device_code=DEVICE_SECRET,
@@ -96,9 +98,14 @@ class FakeGitHub:
         self._enter("can_triage", token, repo)
         return (token, repo) in self.triagers
 
-    def is_pull_request(self, token: str, repo: str, number: int) -> bool:
-        self._enter("is_pull_request", token, repo, number)
-        return (repo, number) in self.prs
+    def issue(self, token: str, repo: str, number: int) -> Issue:
+        self._enter("issue", token, repo, number)
+        return Issue(
+            is_pull_request=(repo, number) in self.prs,
+            labels=frozenset(
+                name.lower() for name in self.labels.get((repo, number), ())
+            ),
+        )
 
     def remove_label(self, token: str, repo: str, number: int, label: str) -> None:
         self._enter("remove_label", token, repo, number, label)
@@ -277,6 +284,11 @@ def test_accept_flips_labels_with_user_token_and_thumbs_up(rig, caplog):
     card = rig.card()
     rig.presenter.take_control(rig.store.get_item(card.key), OTHER_USER)
     rig.slack.calls.clear()
+    rig.gh.labels[("openshell", 42)] = {
+        TRIAGE_NEEDED,
+        "state:validated",
+        "ready-for:human",
+    }
 
     ts = rig.mention("accepted", thread_ts=card.ts)
 
@@ -301,8 +313,22 @@ def test_accept_flips_labels_with_user_token_and_thumbs_up(rig, caplog):
     }
 
 
+def test_accept_removes_only_the_labels_the_issue_has(rig):
+    card = rig.card()
+    rig.gh.labels[("openshell", 42)] = {"state:validated", "area:runtime"}
+
+    rig.mention("accepted", thread_ts=card.ts)
+
+    assert ("issue", "tok-maint", "openshell", 42) in rig.gh.calls
+    assert rig.gh.label_calls() == [
+        ("add_labels", "tok-maint", "openshell", 42, ["state:accepted"]),
+        ("remove_label", "tok-maint", "openshell", 42, "state:validated"),
+    ]
+
+
 def test_accept_failing_removal_leaves_accepted_label_added(rig):
     card = rig.card()
+    rig.gh.labels[("openshell", 42)] = {TRIAGE_NEEDED, "state:validated"}
     rig.gh.fail["remove_label"] = GitHubError(500)
 
     ts = rig.mention("accepted", thread_ts=card.ts)
@@ -322,7 +348,7 @@ def test_accept_already_accepted_still_flips_and_replies(rig):
 
     rig.mention("accept", thread_ts=card.ts)
 
-    assert len(rig.gh.label_calls()) == 4
+    assert len(rig.gh.label_calls()) == 1
     assert rig.replies_in(card.ts) == [f"Accepted by <@{USER}> (@maint)"]
 
 
@@ -395,7 +421,7 @@ def test_refusals_make_no_label_calls(rig, caplog, setup, action, text, command)
     ts = rig.mention(command, thread_ts=card.ts)
 
     assert rig.gh.label_calls() == []
-    assert not any(c[0] == "is_pull_request" for c in rig.gh.calls)
+    assert not any(c[0] == "issue" for c in rig.gh.calls)
     assert rig.reactions_on(ts) == ["thumbsdown"]
     assert rig.replies_in(card.ts) == [text]
     assert action in _actions(caplog)
@@ -468,7 +494,7 @@ def test_label_change_is_audited(rig, caplog):
 
 
 def test_missing_issue_is_not_an_outage(rig):
-    rig.gh.fail["is_pull_request"] = NotFound()
+    rig.gh.fail["issue"] = NotFound()
 
     ts = rig.mention("triage 999")
 
@@ -552,7 +578,7 @@ def test_github_error_audit_carries_the_status(rig, caplog):
 
 def test_invalid_issue_from_client_validation(rig):
     card = rig.card()
-    rig.gh.fail["remove_label"] = ValueError("invalid issue number")
+    rig.gh.fail["issue"] = ValueError("invalid issue number")
 
     ts = rig.mention("accepted", thread_ts=card.ts)
 
@@ -576,9 +602,11 @@ def test_slack_error_is_audited_not_raised(rig, caplog):
 def test_triage_new_issue_flips_label_and_times_out_after_10_min(rig):
     ts = rig.mention("triage 1234")
 
-    assert ("is_pull_request", "tok-maint", "openshell", 1234) in rig.gh.calls
+    # The one read that refuses pull requests also supplies the labels.
+    assert [c for c in rig.gh.calls if c[0] == "issue"] == [
+        ("issue", "tok-maint", "openshell", 1234)
+    ]
     assert rig.gh.label_calls() == [
-        ("remove_label", "tok-maint", "openshell", 1234, TRIAGE_NEEDED),
         ("add_labels", "tok-maint", "openshell", 1234, [TRIAGE_NEEDED]),
     ]
     assert rig.reactions_on(ts) == ["thumbsup"]
@@ -669,7 +697,7 @@ def test_triage_open_card_a_person_checked_retriages_immediately(rig):
 
     ts = rig.mention("triage 42")
 
-    assert len(rig.gh.label_calls()) == 2
+    assert len(rig.gh.label_calls()) == 1
     assert rig.reactions_on(ts) == ["thumbsup"]
     assert [(c[2], c[3], c[4]) for c in rig.calls("reply")] == [
         (card.ts, f"Triage requested by <@{USER}>.", True)
@@ -680,6 +708,18 @@ def test_triage_open_card_a_person_checked_retriages_immediately(rig):
     assert len(rig.store.due_pending(START + timedelta(minutes=10))) == 1
 
 
+def test_triage_relabels_an_issue_that_already_has_the_label(rig):
+    rig.gh.labels[("openshell", 1234)] = {"State:Triage-Needed"}
+
+    rig.mention("triage 1234")
+
+    # Removed first, so the add is a new "labeled" event on GitHub.
+    assert rig.gh.label_calls() == [
+        ("remove_label", "tok-maint", "openshell", 1234, TRIAGE_NEEDED),
+        ("add_labels", "tok-maint", "openshell", 1234, [TRIAGE_NEEDED]),
+    ]
+
+
 def test_triage_decided_card_from_its_thread_retriages(rig):
     card = rig.card(phase="done", labels=("state:accepted",))
     rig.presenter.take_control(rig.store.get_item(card.key), OTHER_USER)
@@ -688,7 +728,6 @@ def test_triage_decided_card_from_its_thread_retriages(rig):
     ts = rig.mention("triage", thread_ts=card.ts)
 
     assert rig.gh.label_calls() == [
-        ("remove_label", "tok-maint", "openshell", 42, TRIAGE_NEEDED),
         ("add_labels", "tok-maint", "openshell", 42, [TRIAGE_NEEDED]),
     ]
     assert rig.reactions_on(ts) == ["thumbsup"]
@@ -705,7 +744,7 @@ def test_triage_undecided_card_retriages_immediately(rig):
 
     ts = rig.mention("triage openshell#42")
 
-    assert len(rig.gh.label_calls()) == 2
+    assert len(rig.gh.label_calls()) == 1
     assert rig.reactions_on(ts) == ["thumbsup"]
     assert [(c[2], c[3], c[4]) for c in rig.calls("reply")] == [
         (card.ts, f"Triage requested by <@{USER}>.", True)
@@ -867,6 +906,7 @@ def test_second_link_while_polling_is_refused(rig):
 def test_validate_labels_the_issue_as_the_maintainer(rig, caplog, word):
     caplog.set_level(logging.INFO, logger="triagebot.audit")
     card = rig.card()
+    rig.gh.labels[("openshell", 42)] = {TRIAGE_NEEDED}
 
     ts = rig.mention(word, thread_ts=card.ts)
 
@@ -1124,7 +1164,7 @@ def test_handoff_cleanup_still_owed_does_not_block_the_next_triage_request(rig):
     ts = rig.mention("triage", thread_ts=card.ts)
 
     assert rig.calls("remove_reaction") == []
-    assert [c[0] for c in rig.gh.label_calls()] == ["remove_label", "add_labels"]
+    assert [c[0] for c in rig.gh.label_calls()] == ["add_labels"]
     assert rig.reactions_on(ts) == ["thumbsup"]
     assert len(rig.calls("reply")) == 1
     stored = rig.store.get_item(card.key)

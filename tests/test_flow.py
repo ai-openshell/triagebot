@@ -158,12 +158,11 @@ def test_card_take_control_accept_and_state_change(tmp_path):
 
     # A maintainer accepts in the thread: labels change as them, and the
     # request hands control back to the bot.
+    flow.gh.labels[("openshell", 42)] = {"state:triage-needed"}
     request = flow.mention("accepted", MAINTAINER)
     assert flow.gh.label_calls() == [
         ("add_labels", "tok-maint", "openshell", 42, ["state:accepted"]),
         ("remove_label", "tok-maint", "openshell", 42, "state:triage-needed"),
-        ("remove_label", "tok-maint", "openshell", 42, "state:validated"),
-        ("remove_label", "tok-maint", "openshell", 42, "ready-for:human"),
     ]
     assert ("add_reaction", CH, request, "thumbsup") in flow.slack.calls
     # GitHub confirmed the change, so the card shows it at once.

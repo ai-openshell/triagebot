@@ -259,10 +259,15 @@ class Requests:
     def _accept(self, req: _Request, ref: IssueRef) -> None:
         token, login = self._authorize(req, ref.repo)
         self._react(req, THUMBS_UP)
+        present = self._gh.issue(token, ref.repo, ref.number).labels
         # Add first, so a failure in between never leaves neither label.
         self._add_labels(token, ref, [LABEL_ACCEPTED])
-        for label in (LABEL_TRIAGE_NEEDED, LABEL_VALIDATED, LABEL_READY_FOR_HUMAN):
-            self._remove_label(token, ref, label)
+        self._remove_present(
+            token,
+            ref,
+            present,
+            [LABEL_TRIAGE_NEEDED, LABEL_VALIDATED, LABEL_READY_FOR_HUMAN],
+        )
         self._audit_labels(req, ref)
         self._reply(req, f"Accepted by <@{req.user}> (@{login})")
         self._decided(
@@ -279,9 +284,10 @@ class Requests:
         """Record that the issue is sound and its acceptance is still open."""
         token, login = self._authorize(req, ref.repo)
         self._react(req, THUMBS_UP)
+        present = self._gh.issue(token, ref.repo, ref.number).labels
         # Add first, so a failure in between never leaves no state label.
         self._add_labels(token, ref, [LABEL_VALIDATED, LABEL_READY_FOR_HUMAN])
-        self._remove_label(token, ref, LABEL_TRIAGE_NEEDED)
+        self._remove_present(token, ref, present, [LABEL_TRIAGE_NEEDED])
         self._audit_labels(req, ref)
         self._reply(req, f"Validated by <@{req.user}> (@{login})")
         self._decided(
@@ -320,10 +326,11 @@ class Requests:
         key = _key(ref)
         card = self._store.get_item(key)
         if card is None:
-            if self._gh.is_pull_request(token, ref.repo, ref.number):
+            issue = self._gh.issue(token, ref.repo, ref.number)
+            if issue.is_pull_request:
                 raise _Refused(ERR_PR, "refused_pull_request")
             self._react(req, THUMBS_UP)
-            self._flip(token, ref, req)
+            self._flip(token, ref, req, issue.labels)
             self._reply(req, f"Triage requested for {ref.repo}#{ref.number}.")
             return
         self._react(req, THUMBS_UP)
@@ -342,11 +349,15 @@ class Requests:
             self._resume(key)
             self._presenter.reply(card, ALREADY_DECIDED)
             return
-        self._flip(token, ref, req)
+        self._flip(token, ref, req, self._gh.issue(token, ref.repo, ref.number).labels)
         self._resume(key)
 
-    def _flip(self, token: str, ref: IssueRef, req: _Request) -> None:
-        self._remove_label(token, ref, LABEL_TRIAGE_NEEDED)
+    def _flip(
+        self, token: str, ref: IssueRef, req: _Request, present: frozenset[str]
+    ) -> None:
+        # Adding a label the issue already has is a silent no-op on GitHub, so
+        # a present label is removed first to make the add a new "labeled" event.
+        self._remove_present(token, ref, present, [LABEL_TRIAGE_NEEDED])
         self._add_labels(token, ref, [LABEL_TRIAGE_NEEDED])
         self._audit_labels(req, ref)
         self._store.add_pending(
@@ -362,9 +373,13 @@ class Requests:
         with self._label_change(ref):
             self._gh.add_labels(token, ref.repo, ref.number, labels)
 
-    def _remove_label(self, token: str, ref: IssueRef, label: str) -> None:
-        with self._label_change(ref):
-            self._gh.remove_label(token, ref.repo, ref.number, label)
+    def _remove_present(
+        self, token: str, ref: IssueRef, present: frozenset[str], labels: list[str]
+    ) -> None:
+        for label in labels:
+            if label.lower() in present:
+                with self._label_change(ref):
+                    self._gh.remove_label(token, ref.repo, ref.number, label)
 
     @contextlib.contextmanager
     def _label_change(self, ref: IssueRef) -> Iterator[None]:

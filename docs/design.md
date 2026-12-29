@@ -194,18 +194,18 @@ Bar, first match wins: `state:accepted` → green; closed → grey; `state:valid
 
 ### F2: accept
 
-A maintainer replies `@TriageBot accepted` in the card's thread. TriageBot adds `state:accepted` and removes `state:triage-needed`, `state:validated` and `ready-for:human`, as that maintainer. The factory acts on the label.
+A maintainer replies `@TriageBot accepted` in the card's thread. TriageBot adds `state:accepted` and removes whichever of `state:triage-needed`, `state:validated` and `ready-for:human` the issue has, as that maintainer. The factory acts on the label.
 
 ### F2b: validate
 
-A maintainer replies `@TriageBot validated` in the card's thread when the issue is sound and the decision to accept it is delegated or postponed. TriageBot adds `state:validated` and `ready-for:human` and removes `state:triage-needed`, as that maintainer. The item is finished in Slack; the issue stays open.
+A maintainer replies `@TriageBot validated` in the card's thread when the issue is sound and the decision to accept it is delegated or postponed. TriageBot adds `state:validated` and `ready-for:human` and removes `state:triage-needed` if the issue has it, as that maintainer. The item is finished in Slack; the issue stays open.
 
 Once GitHub confirms the label changes of an accept or a validate, TriageBot updates the card at once. The bar shows only confirmed GitHub state: a failed call changes nothing. Changes made on GitHub reach the card as `issue.state_changed`. Delegation is conversation in the thread, and TriageBot assigns nobody.
 
 ### F3: triage on request
 
 1. A maintainer sends `@TriageBot triage <issue>`, or `@TriageBot triage` in a card's thread. On a PR, TriageBot replies that PRs aren't supported.
-2. **No card for the issue yet:** TriageBot removes `state:triage-needed` if present, then adds it, as the maintainer, and replies in the request's thread. The factory publishes `issue.triage_requested` and TriageBot posts the card, as in F1. The card is the confirmation that triage started. With no event within 10 minutes, TriageBot says so in the request's thread.
+2. **No card for the issue yet:** TriageBot reads the issue's labels, removes `state:triage-needed` if present, then adds it, as the maintainer, and replies in the request's thread. Removing first makes the add a new "labeled" event; GitHub ignores adding a label the issue already has. The factory publishes `issue.triage_requested` and TriageBot posts the card, as in F1. The card is the confirmation that triage started. With no event within 10 minutes, TriageBot says so in the request's thread.
 3. **A card exists:** TriageBot replies in the card's thread with "Also send to channel" set, bringing the item back into view, and restores a minimized card. Then:
    - **Decided** (accepted, validated or closed): TriageBot asks for `@TriageBot triage` in the card's thread to confirm a re-triage, and changes nothing until it gets one.
    - **Undecided or errored** (👀, waiting, or ⚠️): TriageBot re-triages at once; the issue may have changed.
