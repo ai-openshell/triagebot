@@ -766,7 +766,7 @@ def test_link_success_saves_and_replies(rig, caplog):
         "Enter code `ABCD-1234` at https://github.com/login/device",
         f"Linked <@{USER}> to <https://github.com/maint|@maint>.",
     ]
-    assert {e[1:3] + e[4:] for e in rig.ephemerals()} == {(CH, USER, ts)}
+    assert {e[1:3] + e[4:] for e in rig.ephemerals()} == {(CH, USER, None)}
     assert rig.sleeps == [5, 5]
     assert rig.tokens.saved == [(USER, "maint", _token_set())]
     assert rig.replies_in(ts) == []
@@ -789,7 +789,7 @@ def test_link_refuses_without_triage_access(rig):
         CH,
         USER,
         "You need triage access on a configured repository to link.",
-        ts,
+        None,
     )
 
 
@@ -847,7 +847,7 @@ def test_link_expired_code_tells_user(rig, polls):
         CH,
         USER,
         "The code expired. `@TriageBot link` to try again.",
-        ts,
+        None,
     )
     assert sum(rig.sleeps) <= 15
 
@@ -876,7 +876,7 @@ def test_link_github_error_tells_user(rig):
             CH,
             USER,
             "GitHub isn't answering right now. Try again in a few minutes.",
-            ts,
+            None,
         )
     ]
 
@@ -884,14 +884,14 @@ def test_link_github_error_tells_user(rig):
 def test_second_link_while_polling_is_refused(rig):
     rig.run_spawned = False
     rig.mention("link")
-    ts = rig.mention("link")
+    rig.mention("link")
 
     assert rig.ephemerals()[-1] == (
         "ephemeral",
         CH,
         USER,
         "A link is already in progress.",
-        ts,
+        None,
     )
     assert len(rig.spawned) == 1
     rig.spawned[0]()
@@ -1041,7 +1041,7 @@ def test_unlink_forgets_the_link_privately(rig, caplog):
             CH,
             USER,
             "Unlinked your GitHub account. `@TriageBot link` to connect it again.",
-            ts,
+            None,
         )
     ]
     assert _actions(caplog) == ["request_unlink", "unlinked"]
@@ -1057,7 +1057,7 @@ def test_unlink_without_a_link_says_so(rig, caplog):
     ts = rig.mention("unlink")
 
     assert rig.ephemerals() == [
-        ("ephemeral", CH, USER, "No GitHub account is linked.", ts)
+        ("ephemeral", CH, USER, "No GitHub account is linked.", None)
     ]
     assert rig.reactions_on(ts) == ["white_check_mark"]
     assert _actions(caplog) == ["request_unlink"]
@@ -1071,8 +1071,16 @@ def test_help_replies_with_commands(rig, caplog):
     ts = rig.mention("help")
 
     assert rig.replies_in(ts) == []
-    assert rig.ephemerals() == [("ephemeral", CH, USER, HELP, ts)]
+    assert rig.ephemerals() == [("ephemeral", CH, USER, HELP, None)]
     assert _actions(caplog) == ["request_help"]
+
+
+def test_ephemeral_reply_stays_in_the_thread_it_was_asked_in(rig):
+    card = rig.card()
+
+    rig.mention("help", thread_ts=card.ts)
+
+    assert rig.ephemerals() == [("ephemeral", CH, USER, HELP, card.ts)]
 
 
 def test_unknown_command_gets_thumbs_down(rig, caplog):
