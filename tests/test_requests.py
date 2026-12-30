@@ -610,7 +610,10 @@ def test_triage_new_issue_flips_label_and_times_out_after_10_min(rig):
         ("add_labels", "tok-maint", "openshell", 1234, [TRIAGE_NEEDED]),
     ]
     assert rig.reactions_on(ts) == ["thumbsup"]
-    assert rig.replies_in(ts) == ["Triage requested for openshell#1234."]
+    assert rig.replies_in(ts) == [
+        "Triage requested for "
+        f"<https://github.com/{rig.cfg.org}/openshell/issues/1234|openshell#1234>."
+    ]
 
     rig.slack.calls.clear()
     rig.clock = START + timedelta(minutes=9, seconds=59)
