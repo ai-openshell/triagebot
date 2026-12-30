@@ -331,7 +331,8 @@ class Requests:
                 raise _Refused(ERR_PR, "refused_pull_request")
             self._react(req, THUMBS_UP)
             self._flip(token, ref, req, issue.labels)
-            self._reply(req, f"Triage requested for {ref.repo}#{ref.number}.")
+            url = f"https://github.com/{self._cfg.org}/{ref.repo}/issues/{ref.number}"
+            self._reply(req, f"Triage requested for <{url}|{ref.repo}#{ref.number}>.")
             return
         self._react(req, THUMBS_UP)
         self._presenter.reply(
