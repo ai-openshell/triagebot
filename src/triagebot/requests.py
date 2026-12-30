@@ -79,6 +79,7 @@ class _Request:
     channel: str
     ts: str  # the request message
     reply_ts: str  # the request's thread
+    thread_ts: str | None  # the thread the request was made in; None at top level
     correlation_id: str
     thread_item: Item | None
 
@@ -137,6 +138,7 @@ class Requests:
             channel=channel,
             ts=event["ts"],
             reply_ts=thread_ts or event["ts"],
+            thread_ts=thread_ts,
             correlation_id=event.get("event_ts") or event["ts"],
             thread_item=None,
         )
@@ -519,7 +521,8 @@ class Requests:
         self._slack.reply(req.channel, req.reply_ts, text)
 
     def _ephemeral(self, req: _Request, text: str) -> None:
-        self._slack.ephemeral(req.channel, req.user, text, thread_ts=req.reply_ts)
+        # Slack shows an ephemeral message in a thread only if the thread has replies.
+        self._slack.ephemeral(req.channel, req.user, text, thread_ts=req.thread_ts)
 
     def _react(self, req: _Request, name: str) -> None:
         self._slack.add_reaction(req.channel, req.ts, name)
