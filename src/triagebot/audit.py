@@ -15,16 +15,21 @@ def set_bot_id(bot_id: str) -> None:
     _bot_id = bot_id
 
 
-def audit(action: str, *, user: str | None, channel: str, correlation_id: str) -> None:
-    _log.info(
-        json.dumps(
-            {
-                "action": action,
-                "user": user,
-                "bot_id": _bot_id,
-                "channel": channel,
-                "correlation_id": correlation_id,
-            },
-            sort_keys=True,
-        )
-    )
+def audit(
+    action: str,
+    *,
+    user: str | None,
+    channel: str,
+    correlation_id: str,
+    status: int | None = None,
+) -> None:
+    line: dict = {
+        "action": action,
+        "user": user,
+        "bot_id": _bot_id,
+        "channel": channel,
+        "correlation_id": correlation_id,
+    }
+    if status is not None:
+        line["status"] = status  # an HTTP status; never a response body
+    _log.info(json.dumps(line, sort_keys=True))

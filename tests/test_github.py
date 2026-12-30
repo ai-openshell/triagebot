@@ -12,6 +12,7 @@ from triagebot.github import (
     DeviceCode,
     GitHubClient,
     GitHubError,
+    Issue,
     NotFound,
     SlowDown,
     TokenSet,
@@ -253,12 +254,24 @@ def test_maintainers_without_any_login_raises(gh):
 
 
 @respx.mock
-def test_is_pull_request_true_when_pull_request_key_present(gh):
+def test_issue_reports_pull_request_and_labels(gh):
     route = respx.get(f"{API}/repos/example-org/repo/issues/7")
     route.respond(json={"number": 7, "pull_request": {"url": "x"}})
-    assert gh.is_pull_request("tok", "repo", 7) is True
-    route.respond(json={"number": 7})
-    assert gh.is_pull_request("tok", "repo", 7) is False
+    assert gh.issue("tok", "repo", 7) == Issue(True, frozenset())
+    route.respond(
+        json={
+            "number": 7,
+            "labels": [
+                {"name": "State:Triage-Needed"},
+                {"name": "area:cli"},
+                "odd",
+                {},
+            ],
+        }
+    )
+    assert gh.issue("tok", "repo", 7) == Issue(
+        False, frozenset({"state:triage-needed", "area:cli"})
+    )
 
 
 @respx.mock
@@ -323,7 +336,7 @@ def test_bad_repo_rejected_before_any_request(gh, repo):
     with pytest.raises(ValueError):
         gh.can_triage("tok", repo)
     with pytest.raises(ValueError):
-        gh.is_pull_request("tok", repo, 1)
+        gh.issue("tok", repo, 1)
     with pytest.raises(ValueError):
         gh.remove_label("tok", repo, 1, "x")
     with pytest.raises(ValueError):
@@ -337,7 +350,7 @@ def test_bad_repo_rejected_before_any_request(gh, repo):
 @pytest.mark.parametrize("number", [0, -1, True, "1", 1.0, None])
 def test_bad_number_rejected_before_any_request(gh, number):
     with pytest.raises(ValueError):
-        gh.is_pull_request("tok", "repo", number)
+        gh.issue("tok", "repo", number)
     with pytest.raises(ValueError):
         gh.remove_label("tok", "repo", number, "x")
     with pytest.raises(ValueError):
@@ -458,10 +471,10 @@ def test_poll_authorization_pending_still_none(gh):
 
 
 @respx.mock
-def test_is_pull_request_404_is_not_found(gh):
+def test_issue_404_is_not_found(gh):
     respx.get(f"{API}/repos/example-org/repo/issues/7").respond(404)
     with pytest.raises(NotFound) as exc:
-        gh.is_pull_request("tok", "repo", 7)
+        gh.issue("tok", "repo", 7)
     assert exc.value.status == 404
     assert isinstance(exc.value, GitHubError)
     assert exc.value.__context__ is None

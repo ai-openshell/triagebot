@@ -12,7 +12,7 @@ from triagebot.issue_events import IssueEvents
 from triagebot.presenter import Presenter, RetryLater
 from triagebot.slack_port import RateLimited
 from triagebot.status import BAR_HEX
-from triagebot.store import PendingTriage, Store
+from triagebot.store import Link, PendingTriage, Store
 
 CH = "C0000000000"
 USER = "U0000000000"
@@ -204,6 +204,34 @@ def test_accepted_state_sets_green_check_and_minimizes(rig):
     assert rig.color() == BAR_HEX["green"]
     assert rig.bot_reactions() == {"white_check_mark"}
     assert "accepted by @maintainer" in rig.card()["text"]
+
+
+def test_state_change_mentions_a_linked_actor(rig):
+    rig.store.put_link(Link("U0000000001", "maintainer", b"x"))
+    rig.events.handle(requested())
+    rig.events.handle(state_changed("e2", ["state:accepted"]))
+
+    assert rig.item().data["actor_slack"] == "U0000000001"
+    assert "accepted by <@U0000000001>" in rig.card()["text"]
+
+
+def test_validated_state_sets_amber_check_and_minimizes(rig):
+    rig.events.handle(requested())
+    rig.events.handle(state_changed("e2", ["state:validated", "ready-for:human"]))
+
+    item = rig.item()
+    assert item.phase == "done"
+    assert item.minimized
+    assert rig.color() == BAR_HEX["amber"]
+    assert rig.bot_reactions() == {"white_check_mark"}
+    assert "validated by @maintainer; decision pending" in rig.card()["text"]
+
+
+def test_accepted_and_closed_stays_green(rig):
+    rig.events.handle(requested())
+    rig.events.handle(state_changed("e2", ["state:accepted"], state="closed"))
+
+    assert rig.color() == BAR_HEX["green"]
 
 
 def test_closed_state_sets_grey_check(rig):

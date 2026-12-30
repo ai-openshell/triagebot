@@ -121,16 +121,20 @@ TriageBot stores item → `ts` (an item is `repo#issue` or a run ID), processed 
 
 ## Commands and identity
 
-Requests are @mentions, so the channel sees who asked: `@TriageBot triage <issue>`, `@TriageBot accepted` (in a card's thread), `@TriageBot link`, `@TriageBot help`. A bare issue number means `ai-openshell/openshell`; other repos need a URL or `repo#number`. TriageBot listens to anyone in its channels and answers in the request's thread.
+Requests are @mentions, so the channel sees who asked: `@TriageBot triage <issue>`, `@TriageBot accepted` or `@TriageBot validated` (in a card's thread), `@TriageBot link`, `@TriageBot unlink`, `@TriageBot help`. A bare issue number means `ai-openshell/openshell`; other repos need a URL or `repo#number`. `triage <issue>` is accepted only in the channel. In an issue card's thread a bare `triage` means that card's issue; in any other thread `triage` is refused. TriageBot listens to anyone in its channels and answers in the request's thread. Replies to `help`, `link` and `unlink` are visible only to the person who asked (ephemeral).
 
 **Linking:**
 
-1. A person sends `@TriageBot link`. TriageBot replies with a GitHub device-flow code visible only to them (ephemeral).
+1. A person sends `@TriageBot link`. TriageBot replies with a GitHub device-flow code.
 2. They enter it at github.com/login/device and approve.
 3. TriageBot reads their GitHub username and their permissions on each configured repo. It links them only if they can change labels (triage role or higher) on at least one; otherwise it refuses and says why.
-4. TriageBot stores the GitHub App user token (refresh token valid 6 months) and Slack ID → GitHub username.
+4. TriageBot stores the GitHub App user token (refresh token valid 6 months) and Slack ID → GitHub username, and confirms with a link to the GitHub profile.
 
-**Acting:** before each label change, TriageBot checks that the repo is in its config, and that the requester's GitHub profile is linked in that repo's `MAINTAINERS.md` on `main` and can change its labels. It asks GitHub each time and refuses if GitHub doesn't answer. It then makes the change with their token, so GitHub records it as theirs. The App requests only `issues: write`. TriageBot adds 👍 to a request it is acting on, then replies in thread naming the change and the maintainer it acted for ("Accepted by @person") and updates the item's reactions. On refusal it adds 👎 and replies with the reason (not linked, not a maintainer of that repo, or no permission).
+`@TriageBot unlink` deletes the requester's stored token and link.
+
+A completed `link` or `unlink` request ends with ✅ in place of 👍.
+
+**Acting:** before each label change, TriageBot checks that the repo is in its config, and that the requester's GitHub profile is linked in that repo's `MAINTAINERS.md` on `main` and can change its labels. It asks GitHub each time and refuses if GitHub doesn't answer. It then makes the change with their token, so GitHub records it as theirs. The App requests only `issues: write`. TriageBot adds 👍 to a request it is acting on, then replies in thread naming the change and the maintainer it acted for ("Accepted by @person") and updates the item's reactions. On refusal it replaces 👍 with 👎 and replies with the reason (not linked, not a maintainer of that repo, or no permission). When GitHub refuses the label change itself, the reply names the repo and says to check that the GitHub App is installed there. Audit lines for GitHub failures carry the HTTP status.
 
 ## Item status
 
@@ -141,7 +145,7 @@ Each card and failure notice is a work item with two signals:
 
 | Item | Bar |
 | --- | --- |
-| Issue | Red: needs triage. Green: accepted. Grey: closed |
+| Issue | Red: needs triage. Amber: validated, decision pending. Green: accepted. Grey: closed |
 | Release run | Red: failed. Amber: rerun in progress. Green: passed |
 
 | Reaction | Handling |
@@ -158,7 +162,7 @@ On a terminal reaction, from anyone, TriageBot minimizes the card or notice to o
 
 **TriageBot's reactions:**
 
-- Issue card: 👀 on posting; waiting after the triage report; ✅ once accepted or closed; ⚠️ on `issue.triage_failed`.
+- Issue card: 👀 on posting; waiting after the triage report; ✅ once accepted, validated or closed; ⚠️ on `issue.triage_failed`.
 - Release notice: 🎉 on a first-attempt pass; 👀 during analysis; 🔂 on verdict `rerun`; ✅ when the rerun passes; ❌ on verdict `no_rerun` or a failed rerun; ⚠️ on verdict `error`.
 
 **Control:** one entity drives an item at a time.
@@ -184,20 +188,26 @@ Opened by @jdoe · 2h ago · area:build  topic:dx
 Status: waiting for a maintainer's decision
 ```
 
-The status line reads: triage running → waiting for a maintainer's decision → accepted by @person, or closed.
+The status line reads: triage running → waiting for a maintainer's decision → accepted by @person, validated by @person, or closed. On the card, @person is the GitHub handle, linked to the GitHub profile. In the message text it is a Slack mention when TriageBot knows the person's Slack account, from the request or from a linked account with that login.
 
-Bar: closed → grey; open with `state:accepted` → green; any other open state → red.
+Bar, first match wins: `state:accepted` → green; closed → grey; `state:validated` → amber; anything else → red. Accepted outranks closed because it is the weightier decision and closing is trivially reversed.
 
 ### F2: accept
 
-A maintainer replies `@TriageBot accepted` in the card's thread. TriageBot removes `state:triage-needed` and adds `state:accepted` as that maintainer. The factory acts on the label; the card updates on `issue.state_changed`.
+A maintainer replies `@TriageBot accepted` in the card's thread. TriageBot adds `state:accepted` and removes whichever of `state:triage-needed`, `state:validated` and `ready-for:human` the issue has, as that maintainer. The factory acts on the label.
+
+### F2b: validate
+
+A maintainer replies `@TriageBot validated` in the card's thread when the issue is sound and the decision to accept it is delegated or postponed. TriageBot adds `state:validated` and `ready-for:human` and removes `state:triage-needed` if the issue has it, as that maintainer. The item is finished in Slack; the issue stays open.
+
+Once GitHub confirms the label changes of an accept or a validate, TriageBot updates the card at once. The bar shows only confirmed GitHub state: a failed call changes nothing. Changes made on GitHub reach the card as `issue.state_changed`. Delegation is conversation in the thread, and TriageBot assigns nobody.
 
 ### F3: triage on request
 
 1. A maintainer sends `@TriageBot triage <issue>`, or `@TriageBot triage` in a card's thread. On a PR, TriageBot replies that PRs aren't supported.
-2. **No card for the issue yet:** TriageBot removes `state:triage-needed` if present, then adds it, as the maintainer, and replies in the request's thread. The factory publishes `issue.triage_requested` and TriageBot posts the card, as in F1. The card is the confirmation that triage started. With no event within 10 minutes, TriageBot says so in the request's thread.
+2. **No card for the issue yet:** TriageBot reads the issue's labels, removes `state:triage-needed` if present, then adds it, as the maintainer, and replies in the request's thread. Removing first makes the add a new "labeled" event; GitHub ignores adding a label the issue already has. The factory publishes `issue.triage_requested` and TriageBot posts the card, as in F1. The card is the confirmation that triage started. With no event within 10 minutes, TriageBot says so in the request's thread.
 3. **A card exists:** TriageBot replies in the card's thread with "Also send to channel" set, bringing the item back into view, and restores a minimized card. Then:
-   - **Decided** (accepted or closed): TriageBot asks for `@TriageBot triage` in the card's thread to confirm a re-triage, and changes nothing until it gets one.
+   - **Decided** (accepted, validated or closed): TriageBot asks for `@TriageBot triage` in the card's thread to confirm a re-triage, and changes nothing until it gets one.
    - **Undecided or errored** (👀, waiting, or ⚠️): TriageBot re-triages at once; the issue may have changed.
    - A request made in the card's thread is the confirmation, so it re-triages at once.
 4. A re-triage flips the label as in step 2. Its events carry a new `triage_id` and land in the same card and thread; TriageBot resets the card's status and reactions. The bar still follows GitHub: a closed issue stays grey.
@@ -223,7 +233,7 @@ Config marks each workflow `post` or `find`. For a `post` workflow, TriageBot po
 ## Security
 
 - **Secrets:** Slack bot token, Socket Mode app token, GitHub App client credentials, maintainers' refresh tokens. Stored in an approved secret store, held only in memory, revoked on unlink or suspected exposure.
-- **Writes:** Slack actions in allowlisted channels; two label operations made with the requester's token.
+- **Writes:** Slack actions in allowlisted channels; label changes made with the requester's token.
 - **Reviewed config:** repositories, channel IDs, event types, reactions, mention targets, each workflow's `post` or `find` mode. Cards and notices stored for a channel, repository or workflow no longer in the config get no further updates.
 - **Logs:** actions and IDs only.
 - **Slack scopes used:** `chat:write`, `app_mentions:read`, `channels:history`, `reactions:read`, `reactions:write`, `users:read` (for `bots.info`); `connections:write` on the app token. The rest are trimmed after prototyping.

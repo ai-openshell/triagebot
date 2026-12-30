@@ -12,6 +12,7 @@ from triagebot.github import (
     AuthExpired,
     DeviceCode,
     GitHubError,
+    Issue,
     NotFound,
     SlowDown,
     TokenSet,
@@ -33,8 +34,9 @@ DEVICE_SECRET = "device-secret-value"
 NEW_TOKEN = "new-access-token"
 HELP = (
     "Commands: `@TriageBot triage <issue>` (a number, `repo#number` or an issue "
-    "URL), `@TriageBot accepted` in a card's thread, `@TriageBot link` to connect "
-    "your GitHub account, `@TriageBot help`."
+    "URL), `@TriageBot accepted` or `@TriageBot validated` in a card's thread, "
+    "`@TriageBot link` to connect "
+    "your GitHub account, `@TriageBot unlink` to disconnect it, `@TriageBot help`."
 )
 
 
@@ -67,6 +69,7 @@ class FakeGitHub:
             (NEW_TOKEN, "triagebot"),
         }
         self.prs: set[tuple[str, int]] = set()
+        self.labels: dict[tuple[str, int], set[str]] = {}
         self.fail: dict[str, Exception] = {}
         self.device = DeviceCode(
             device_code=DEVICE_SECRET,
@@ -95,9 +98,14 @@ class FakeGitHub:
         self._enter("can_triage", token, repo)
         return (token, repo) in self.triagers
 
-    def is_pull_request(self, token: str, repo: str, number: int) -> bool:
-        self._enter("is_pull_request", token, repo, number)
-        return (repo, number) in self.prs
+    def issue(self, token: str, repo: str, number: int) -> Issue:
+        self._enter("issue", token, repo, number)
+        return Issue(
+            is_pull_request=(repo, number) in self.prs,
+            labels=frozenset(
+                name.lower() for name in self.labels.get((repo, number), ())
+            ),
+        )
 
     def remove_label(self, token: str, repo: str, number: int, label: str) -> None:
         self._enter("remove_label", token, repo, number, label)
@@ -133,6 +141,9 @@ class FakeTokens:
 
     def save(self, slack_user: str, login: str, ts: TokenSet) -> None:
         self.saved.append((slack_user, login, ts))
+
+    def forget(self, slack_user: str) -> bool:
+        return self.tokens.pop(slack_user, None) is not None
 
 
 class Rig:
@@ -232,7 +243,14 @@ class Rig:
         return [c for c in self.slack.calls if c[0] == method]
 
     def reactions_on(self, ts: str) -> list[str]:
-        return [c[3] for c in self.calls("add_reaction") if c[2] == ts]
+        """The bot's reactions left on the message, in the order added."""
+        left: list[str] = []
+        for c in self.slack.calls:
+            if c[0] == "add_reaction" and c[2] == ts:
+                left.append(c[3])
+            elif c[0] == "remove_reaction" and c[2] == ts and c[3] in left:
+                left.remove(c[3])
+        return left
 
     def replies_in(self, thread_ts: str) -> list[str]:
         return [c[3] for c in self.calls("reply") if c[2] == thread_ts]
@@ -266,6 +284,11 @@ def test_accept_flips_labels_with_user_token_and_thumbs_up(rig, caplog):
     card = rig.card()
     rig.presenter.take_control(rig.store.get_item(card.key), OTHER_USER)
     rig.slack.calls.clear()
+    rig.gh.labels[("openshell", 42)] = {
+        TRIAGE_NEEDED,
+        "state:validated",
+        "ready-for:human",
+    }
 
     ts = rig.mention("accepted", thread_ts=card.ts)
 
@@ -273,6 +296,8 @@ def test_accept_flips_labels_with_user_token_and_thumbs_up(rig, caplog):
     assert rig.gh.label_calls() == [
         ("add_labels", "tok-maint", "openshell", 42, ["state:accepted"]),
         ("remove_label", "tok-maint", "openshell", 42, TRIAGE_NEEDED),
+        ("remove_label", "tok-maint", "openshell", 42, "state:validated"),
+        ("remove_label", "tok-maint", "openshell", 42, "ready-for:human"),
     ]
     assert rig.reactions_on(ts) == ["thumbsup"]
     assert rig.replies_in(card.ts) == [f"Accepted by <@{USER}> (@maint)"]
@@ -288,8 +313,22 @@ def test_accept_flips_labels_with_user_token_and_thumbs_up(rig, caplog):
     }
 
 
+def test_accept_removes_only_the_labels_the_issue_has(rig):
+    card = rig.card()
+    rig.gh.labels[("openshell", 42)] = {"state:validated", "area:runtime"}
+
+    rig.mention("accepted", thread_ts=card.ts)
+
+    assert ("issue", "tok-maint", "openshell", 42) in rig.gh.calls
+    assert rig.gh.label_calls() == [
+        ("add_labels", "tok-maint", "openshell", 42, ["state:accepted"]),
+        ("remove_label", "tok-maint", "openshell", 42, "state:validated"),
+    ]
+
+
 def test_accept_failing_removal_leaves_accepted_label_added(rig):
     card = rig.card()
+    rig.gh.labels[("openshell", 42)] = {TRIAGE_NEEDED, "state:validated"}
     rig.gh.fail["remove_label"] = GitHubError(500)
 
     ts = rig.mention("accepted", thread_ts=card.ts)
@@ -309,7 +348,7 @@ def test_accept_already_accepted_still_flips_and_replies(rig):
 
     rig.mention("accept", thread_ts=card.ts)
 
-    assert len(rig.gh.label_calls()) == 2
+    assert len(rig.gh.label_calls()) == 1
     assert rig.replies_in(card.ts) == [f"Accepted by <@{USER}> (@maint)"]
 
 
@@ -373,7 +412,7 @@ def test_non_maintainer_with_write_access_is_refused(rig):
         ),
     ],
 )
-@pytest.mark.parametrize("command", ["accepted", "triage", "triage 7"])
+@pytest.mark.parametrize("command", ["accepted", "triage"])
 def test_refusals_make_no_label_calls(rig, caplog, setup, action, text, command):
     caplog.set_level(logging.INFO, logger="triagebot.audit")
     card = rig.card()
@@ -382,7 +421,7 @@ def test_refusals_make_no_label_calls(rig, caplog, setup, action, text, command)
     ts = rig.mention(command, thread_ts=card.ts)
 
     assert rig.gh.label_calls() == []
-    assert not any(c[0] == "is_pull_request" for c in rig.gh.calls)
+    assert not any(c[0] == "issue" for c in rig.gh.calls)
     assert rig.reactions_on(ts) == ["thumbsdown"]
     assert rig.replies_in(card.ts) == [text]
     assert action in _actions(caplog)
@@ -455,7 +494,7 @@ def test_label_change_is_audited(rig, caplog):
 
 
 def test_missing_issue_is_not_an_outage(rig):
-    rig.gh.fail["is_pull_request"] = NotFound()
+    rig.gh.fail["issue"] = NotFound()
 
     ts = rig.mention("triage 999")
 
@@ -509,13 +548,41 @@ def test_github_error_replies_try_again(rig, caplog, fail):
     assert "github_error" in _actions(caplog)
 
 
-def test_invalid_issue_from_client_validation(rig):
+@pytest.mark.parametrize("status", [403, 404])
+def test_refused_label_change_names_the_repo(rig, caplog, status):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
     card = rig.card()
-    rig.gh.fail["remove_label"] = ValueError("invalid issue number")
+    rig.gh.fail["add_labels"] = GitHubError(status)
 
     ts = rig.mention("accepted", thread_ts=card.ts)
 
-    assert rig.reactions_on(ts) == ["thumbsup", "thumbsdown"]
+    assert rig.reactions_on(ts) == ["thumbsdown"]
+    assert rig.replies_in(card.ts) == [
+        "GitHub refused the label change on `openshell`. "
+        "Check that the TriageBot GitHub App is installed on it."
+    ]
+    refused = [a for a in _audits(caplog) if a["action"] == "labels_refused"]
+    assert [a["status"] for a in refused] == [status]
+
+
+def test_github_error_audit_carries_the_status(rig, caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    card = rig.card()
+    rig.gh.fail["add_labels"] = GitHubError(500)
+
+    rig.mention("accepted", thread_ts=card.ts)
+
+    errors = [a for a in _audits(caplog) if a["action"] == "github_error"]
+    assert [a["status"] for a in errors] == [500]
+
+
+def test_invalid_issue_from_client_validation(rig):
+    card = rig.card()
+    rig.gh.fail["issue"] = ValueError("invalid issue number")
+
+    ts = rig.mention("accepted", thread_ts=card.ts)
+
+    assert rig.reactions_on(ts) == ["thumbsdown"]
     assert rig.replies_in(card.ts) == ["That doesn't look like a valid issue."]
 
 
@@ -535,9 +602,11 @@ def test_slack_error_is_audited_not_raised(rig, caplog):
 def test_triage_new_issue_flips_label_and_times_out_after_10_min(rig):
     ts = rig.mention("triage 1234")
 
-    assert ("is_pull_request", "tok-maint", "openshell", 1234) in rig.gh.calls
+    # The one read that refuses pull requests also supplies the labels.
+    assert [c for c in rig.gh.calls if c[0] == "issue"] == [
+        ("issue", "tok-maint", "openshell", 1234)
+    ]
     assert rig.gh.label_calls() == [
-        ("remove_label", "tok-maint", "openshell", 1234, TRIAGE_NEEDED),
         ("add_labels", "tok-maint", "openshell", 1234, [TRIAGE_NEEDED]),
     ]
     assert rig.reactions_on(ts) == ["thumbsup"]
@@ -628,7 +697,7 @@ def test_triage_open_card_a_person_checked_retriages_immediately(rig):
 
     ts = rig.mention("triage 42")
 
-    assert len(rig.gh.label_calls()) == 2
+    assert len(rig.gh.label_calls()) == 1
     assert rig.reactions_on(ts) == ["thumbsup"]
     assert [(c[2], c[3], c[4]) for c in rig.calls("reply")] == [
         (card.ts, f"Triage requested by <@{USER}>.", True)
@@ -639,6 +708,18 @@ def test_triage_open_card_a_person_checked_retriages_immediately(rig):
     assert len(rig.store.due_pending(START + timedelta(minutes=10))) == 1
 
 
+def test_triage_relabels_an_issue_that_already_has_the_label(rig):
+    rig.gh.labels[("openshell", 1234)] = {"State:Triage-Needed"}
+
+    rig.mention("triage 1234")
+
+    # Removed first, so the add is a new "labeled" event on GitHub.
+    assert rig.gh.label_calls() == [
+        ("remove_label", "tok-maint", "openshell", 1234, TRIAGE_NEEDED),
+        ("add_labels", "tok-maint", "openshell", 1234, [TRIAGE_NEEDED]),
+    ]
+
+
 def test_triage_decided_card_from_its_thread_retriages(rig):
     card = rig.card(phase="done", labels=("state:accepted",))
     rig.presenter.take_control(rig.store.get_item(card.key), OTHER_USER)
@@ -647,7 +728,6 @@ def test_triage_decided_card_from_its_thread_retriages(rig):
     ts = rig.mention("triage", thread_ts=card.ts)
 
     assert rig.gh.label_calls() == [
-        ("remove_label", "tok-maint", "openshell", 42, TRIAGE_NEEDED),
         ("add_labels", "tok-maint", "openshell", 42, [TRIAGE_NEEDED]),
     ]
     assert rig.reactions_on(ts) == ["thumbsup"]
@@ -664,7 +744,7 @@ def test_triage_undecided_card_retriages_immediately(rig):
 
     ts = rig.mention("triage openshell#42")
 
-    assert len(rig.gh.label_calls()) == 2
+    assert len(rig.gh.label_calls()) == 1
     assert rig.reactions_on(ts) == ["thumbsup"]
     assert [(c[2], c[3], c[4]) for c in rig.calls("reply")] == [
         (card.ts, f"Triage requested by <@{USER}>.", True)
@@ -680,19 +760,16 @@ def test_link_success_saves_and_replies(rig, caplog):
 
     ts = rig.mention("link")
 
-    assert rig.reactions_on(ts) == ["thumbsup"]
-    assert rig.ephemerals() == [
-        (
-            "ephemeral",
-            CH,
-            USER,
-            "Enter code `ABCD-1234` at https://github.com/login/device",
-            ts,
-        )
+    assert rig.calls("add_reaction")[0][3] == "thumbsup"  # while the code is out
+    assert rig.reactions_on(ts) == ["white_check_mark"]
+    assert [e[3] for e in rig.ephemerals()] == [
+        "Enter code `ABCD-1234` at https://github.com/login/device",
+        f"Linked <@{USER}> to <https://github.com/maint|@maint>.",
     ]
+    assert {e[1:3] + e[4:] for e in rig.ephemerals()} == {(CH, USER, ts)}
     assert rig.sleeps == [5, 5]
     assert rig.tokens.saved == [(USER, "maint", _token_set())]
-    assert rig.replies_in(ts) == [f"Linked <@{USER}> to @maint."]
+    assert rig.replies_in(ts) == []
     everything = repr(rig.slack.calls) + caplog.text
     for secret in (DEVICE_SECRET, NEW_TOKEN, "refresh-secret-value"):
         assert secret not in everything
@@ -705,10 +782,15 @@ def test_link_refuses_without_triage_access(rig):
     ts = rig.mention("link")
 
     assert rig.tokens.saved == []
-    assert rig.reactions_on(ts) == ["thumbsup", "thumbsdown"]
-    assert rig.replies_in(ts) == [
-        "You need triage access on a configured repository to link."
-    ]
+    assert rig.reactions_on(ts) == ["thumbsdown"]
+    assert rig.replies_in(ts) == []
+    assert rig.ephemerals()[-1] == (
+        "ephemeral",
+        CH,
+        USER,
+        "You need triage access on a configured repository to link.",
+        ts,
+    )
 
 
 @pytest.mark.parametrize(
@@ -724,7 +806,8 @@ def test_link_slow_down_lengthens_interval(rig, slow, expected_sleeps):
 
     assert rig.sleeps == expected_sleeps
     assert rig.tokens.saved == [(USER, "maint", _token_set())]
-    assert rig.replies_in(ts) == [f"Linked <@{USER}> to @maint."]
+    assert rig.replies_in(ts) == []
+    assert rig.ephemerals()[-1][3].startswith(f"Linked <@{USER}> to ")
 
 
 def test_link_slow_down_never_shortens_interval(rig):
@@ -758,7 +841,7 @@ def test_link_expired_code_tells_user(rig, polls):
     ts = rig.mention("link")
 
     assert rig.tokens.saved == []
-    assert rig.reactions_on(ts) == ["thumbsup", "thumbsdown"]
+    assert rig.reactions_on(ts) == ["thumbsdown"]
     assert rig.ephemerals()[-1] == (
         "ephemeral",
         CH,
@@ -775,7 +858,7 @@ def test_link_rejected_new_token_says_linking_failed(rig):
     ts = rig.mention("link")
 
     assert rig.tokens.saved == []
-    assert rig.reactions_on(ts) == ["thumbsup", "thumbsdown"]
+    assert rig.reactions_on(ts) == ["thumbsdown"]
     assert rig.ephemerals()[-1][3] == (
         "Linking failed. `@TriageBot link` to try again."
     )
@@ -786,7 +869,7 @@ def test_link_github_error_tells_user(rig):
 
     ts = rig.mention("link")
 
-    assert rig.reactions_on(ts) == ["thumbsup", "thumbsdown"]
+    assert rig.reactions_on(ts) == ["thumbsdown"]
     assert rig.ephemerals() == [
         (
             "ephemeral",
@@ -816,6 +899,170 @@ def test_second_link_while_polling_is_refused(rig):
     assert len(rig.spawned) == 2
 
 
+# --- validate -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("word", ["validated", "validate"])
+def test_validate_labels_the_issue_as_the_maintainer(rig, caplog, word):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    card = rig.card()
+    rig.gh.labels[("openshell", 42)] = {TRIAGE_NEEDED}
+
+    ts = rig.mention(word, thread_ts=card.ts)
+
+    # Add first, so a failure in between never leaves no state label.
+    assert rig.gh.label_calls() == [
+        (
+            "add_labels",
+            "tok-maint",
+            "openshell",
+            42,
+            ["state:validated", "ready-for:human"],
+        ),
+        ("remove_label", "tok-maint", "openshell", 42, TRIAGE_NEEDED),
+    ]
+    assert rig.reactions_on(ts) == ["thumbsup"]
+    assert rig.replies_in(card.ts) == [f"Validated by <@{USER}> (@maint)"]
+    assert _actions(caplog) == ["request_validate", "labels_changed"]
+
+
+def test_validate_outside_a_card_thread_is_refused(rig):
+    ts = rig.mention("validated")
+
+    assert rig.reactions_on(ts) == ["thumbsdown"]
+    assert rig.replies_in(ts) == ["Reply `@TriageBot validated` in the issue's thread."]
+    assert rig.gh.calls == []
+
+
+def test_validate_refuses_unlinked(rig):
+    card = rig.card()
+    rig.tokens.tokens.clear()
+
+    rig.mention("validated", thread_ts=card.ts)
+
+    assert rig.gh.label_calls() == []
+    assert rig.replies_in(card.ts) == ["Please `@TriageBot link` first."]
+
+
+def test_triage_of_a_validated_card_asks_for_confirmation(rig):
+    card = rig.card()
+    item = rig.store.get_item(card.key)
+    item.data["labels"] = ["state:validated", "ready-for:human"]
+    rig.store.put_item(item)
+
+    rig.mention("triage 42")
+
+    assert rig.gh.label_calls() == []
+    assert rig.replies_in(card.ts)[-1] == (
+        "Already decided. Reply `@TriageBot triage` here to re-triage."
+    )
+
+
+# --- the card after a decision ------------------------------------------
+
+
+def test_accept_updates_the_card_at_once(rig):
+    card = rig.card()
+
+    rig.mention("accepted", thread_ts=card.ts)
+
+    item = rig.store.get_item(card.key)
+    assert item.data["labels"] == ["state:accepted"]
+    assert item.data["actor"] == "maint"
+    assert item.data["actor_slack"] == USER
+    assert f"accepted by <@{USER}>" in rig.slack.messages[(CH, card.ts)]["text"]
+    assert (item.phase, item.minimized) == ("done", True)
+
+
+def test_validate_updates_the_card_at_once(rig):
+    card = rig.card()
+
+    rig.mention("validated", thread_ts=card.ts)
+
+    item = rig.store.get_item(card.key)
+    assert item.data["labels"] == ["state:validated", "ready-for:human"]
+    assert item.data["actor"] == "maint"
+    assert (item.phase, item.minimized) == ("done", True)
+
+
+@pytest.mark.parametrize("command", ["accepted", "validated"])
+def test_a_failed_label_change_leaves_the_card_alone(rig, command):
+    card = rig.card()
+    before = rig.store.get_item(card.key)
+    rig.gh.fail["add_labels"] = GitHubError(500)
+
+    rig.mention(command, thread_ts=card.ts)
+
+    after = rig.store.get_item(card.key)
+    assert after.data["labels"] == before.data["labels"]
+    assert (after.phase, after.minimized) == (before.phase, before.minimized)
+
+
+# --- triage and threads -------------------------------------------------
+
+
+def test_triage_naming_an_issue_in_a_card_thread_is_refused(rig):
+    card = rig.card()
+
+    ts = rig.mention("triage 7", thread_ts=card.ts)
+
+    assert rig.reactions_on(ts) == ["thumbsdown"]
+    assert rig.replies_in(card.ts) == [
+        "In this thread, send `@TriageBot triage` with no issue."
+    ]
+    assert rig.gh.calls == []
+
+
+def test_triage_in_an_unrelated_thread_points_to_the_channel(rig):
+    ts = rig.mention("triage 1234", thread_ts="1000.999999")
+
+    assert rig.reactions_on(ts) == ["thumbsdown"]
+    assert rig.replies_in("1000.999999") == [
+        "Send `@TriageBot triage <issue>` in the channel, not in a thread."
+    ]
+    assert rig.gh.calls == []
+
+
+# --- unlink -------------------------------------------------------------
+
+
+def test_unlink_forgets_the_link_privately(rig, caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    card = rig.card()
+
+    ts = rig.mention("unlink")
+
+    assert USER not in rig.tokens.tokens
+    assert rig.reactions_on(ts) == ["white_check_mark"]
+    assert rig.replies_in(ts) == []
+    assert rig.ephemerals() == [
+        (
+            "ephemeral",
+            CH,
+            USER,
+            "Unlinked your GitHub account. `@TriageBot link` to connect it again.",
+            ts,
+        )
+    ]
+    assert _actions(caplog) == ["request_unlink", "unlinked"]
+
+    rig.mention("accepted", thread_ts=card.ts)
+    assert rig.replies_in(card.ts) == ["Please `@TriageBot link` first."]
+
+
+def test_unlink_without_a_link_says_so(rig, caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    rig.tokens.tokens.clear()
+
+    ts = rig.mention("unlink")
+
+    assert rig.ephemerals() == [
+        ("ephemeral", CH, USER, "No GitHub account is linked.", ts)
+    ]
+    assert rig.reactions_on(ts) == ["white_check_mark"]
+    assert _actions(caplog) == ["request_unlink"]
+
+
 # --- help, unknown, channel ---------------------------------------------
 
 
@@ -823,7 +1070,8 @@ def test_help_replies_with_commands(rig, caplog):
     caplog.set_level(logging.INFO, logger="triagebot.audit")
     ts = rig.mention("help")
 
-    assert rig.replies_in(ts) == [HELP]
+    assert rig.replies_in(ts) == []
+    assert rig.ephemerals() == [("ephemeral", CH, USER, HELP, ts)]
     assert _actions(caplog) == ["request_help"]
 
 
@@ -916,7 +1164,7 @@ def test_handoff_cleanup_still_owed_does_not_block_the_next_triage_request(rig):
     ts = rig.mention("triage", thread_ts=card.ts)
 
     assert rig.calls("remove_reaction") == []
-    assert [c[0] for c in rig.gh.label_calls()] == ["remove_label", "add_labels"]
+    assert [c[0] for c in rig.gh.label_calls()] == ["add_labels"]
     assert rig.reactions_on(ts) == ["thumbsup"]
     assert len(rig.calls("reply")) == 1
     stored = rig.store.get_item(card.key)

@@ -38,6 +38,14 @@ class Tokens:
         with self._lock:
             self._store_link(slack_user, login, ts)
 
+    def forget(self, slack_user: str) -> bool:
+        """Delete the person's link and token. False when there was none."""
+        with self._lock:
+            linked = self._store.get_link(slack_user) is not None
+            self._store.delete_link(slack_user)
+            self._access.pop(slack_user, None)
+            return linked
+
     def access_token(self, slack_user: str) -> str | None:
         with self._lock:
             link = self._store.get_link(slack_user)

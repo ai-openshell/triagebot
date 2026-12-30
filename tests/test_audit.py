@@ -33,3 +33,18 @@ def test_audit_user_may_be_none(caplog):
     audit("ignored_unknown_item", user=None, channel="C0000000000", correlation_id="e2")
     (record,) = caplog.records
     assert json.loads(record.getMessage())["user"] is None
+
+
+def test_audit_status_is_recorded_only_when_given(caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    audit(
+        "github_error",
+        user=None,
+        channel="C0000000000",
+        correlation_id="e3",
+        status=403,
+    )
+    audit("github_error", user=None, channel="C0000000000", correlation_id="e4")
+    first, second = (json.loads(r.message) for r in caplog.records)
+    assert first["status"] == 403
+    assert "status" not in second

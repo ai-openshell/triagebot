@@ -17,15 +17,21 @@ _URL = re.compile(
 )
 
 ERR_WHICH_ISSUE = "Say which issue: `@TriageBot triage 1234`"
+ERR_TRIAGE_BARE = "In this thread, send `@TriageBot triage` with no issue."
+ERR_TRIAGE_CHANNEL = "Send `@TriageBot triage <issue>` in the channel, not in a thread."
 ERR_ACCEPT_THREAD = "Reply `@TriageBot accepted` in the issue's thread."
+ERR_VALIDATE_THREAD = "Reply `@TriageBot validated` in the issue's thread."
 ERR_PR = "PRs aren't supported"
 ERR_NUMBER = "Issue numbers are positive whole numbers."
 
 _KINDS = {
     "accept": "accept",
     "accepted": "accept",
+    "validate": "validate",
+    "validated": "validate",
     "triage": "triage",
     "link": "link",
+    "unlink": "unlink",
     "help": "help",
 }
 
@@ -38,7 +44,7 @@ class IssueRef:
 
 @dataclass(frozen=True)
 class Command:
-    kind: Literal["accept", "triage", "link", "help", "unknown"]
+    kind: Literal["accept", "validate", "triage", "link", "unlink", "help", "unknown"]
     ref: IssueRef | None = None
     error: str | None = None  # set when the text names something invalid
 
@@ -81,28 +87,34 @@ def _ref(arg: str, cfg: Config) -> IssueRef | str:
     return "That isn't an issue: use a number, `repo#number` or an issue URL."
 
 
-def parse(text: str, cfg: Config, thread_item: Item | None) -> Command:
+def parse(
+    text: str, cfg: Config, thread_item: Item | None, *, in_thread: bool = False
+) -> Command:
+    """`thread_item` is the item whose thread the text was sent in, if any;
+    `in_thread` says it was sent in a thread at all."""
     words = _MENTION.sub("", text, count=1).casefold().split()
     if not words:
         return Command("help")
     kind = _KINDS.get(words[0])
     if kind is None:
         return Command("unknown")
-    if kind in ("link", "help"):
+    if kind in ("link", "unlink", "help"):
         return Command(kind)
     card = _card_ref(thread_item)
-    if kind == "accept":
-        return (
-            Command("accept", card)
-            if card
-            else Command("accept", error=ERR_ACCEPT_THREAD)
-        )
+    if kind in ("accept", "validate"):
+        if card:
+            return Command(kind, card)
+        error = ERR_ACCEPT_THREAD if kind == "accept" else ERR_VALIDATE_THREAD
+        return Command(kind, error=error)
+    if in_thread or thread_item is not None:
+        # A card's thread already says which issue; no other thread may ask.
+        if card is None:
+            return Command("triage", error=ERR_TRIAGE_CHANNEL)
+        if len(words) > 1:
+            return Command("triage", error=ERR_TRIAGE_BARE)
+        return Command("triage", card)
     if len(words) < 2:
-        return (
-            Command("triage", card)
-            if card
-            else Command("triage", error=ERR_WHICH_ISSUE)
-        )
+        return Command("triage", error=ERR_WHICH_ISSUE)
     ref = _ref(words[1], cfg)
     if isinstance(ref, str):
         return Command("triage", error=ref)

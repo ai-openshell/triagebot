@@ -46,6 +46,12 @@ class DeviceCode:
 
 
 @dataclass(frozen=True)
+class Issue:
+    is_pull_request: bool
+    labels: frozenset[str]  # lowercased; GitHub label names ignore case
+
+
+@dataclass(frozen=True)
 class TokenSet:
     access_token: str = field(repr=False)
     expires_at: datetime
@@ -299,7 +305,7 @@ class GitHubClient:
                 self._maint[repo] = (etag, logins)
             return logins
 
-    def is_pull_request(self, token: str, repo: str, number: int) -> bool:
+    def issue(self, token: str, repo: str, number: int) -> Issue:
         _check_repo(repo)
         _check_number(number)
         missing = False
@@ -313,7 +319,16 @@ class GitHubClient:
             missing = True
         if missing:
             raise NotFound()
-        return "pull_request" in self._json(resp)
+        data = self._json(resp)
+        labels = data.get("labels")
+        return Issue(
+            is_pull_request="pull_request" in data,
+            labels=frozenset(
+                label["name"].lower()
+                for label in (labels if isinstance(labels, list) else [])
+                if isinstance(label, dict) and isinstance(label.get("name"), str)
+            ),
+        )
 
     def remove_label(self, token: str, repo: str, number: int, label: str) -> None:
         _check_repo(repo)
