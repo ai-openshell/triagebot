@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""GitHub REST client: device-flow sign-in, permission checks, label changes.
+"""GitHub REST client: device-flow sign-in, permission checks, issue changes.
 
 Exceptions never carry tokens, device codes or response bodies, and are raised
 outside any `except` block so they chain to no httpx exception (its request
@@ -354,4 +354,25 @@ class GitHubClient:
             f"/repos/{self._org}/{repo}/issues/{number}/labels",
             token,
             json={"labels": list(labels)},
+        )
+
+    def close_issue(self, token: str, repo: str, number: int) -> None:
+        """Close the issue as not planned."""
+        _check_repo(repo)
+        _check_number(number)
+        self._request(
+            "PATCH",
+            f"/repos/{self._org}/{repo}/issues/{number}",
+            token,
+            json={"state": "closed", "state_reason": "not_planned"},
+        )
+
+    def add_comment(self, token: str, repo: str, number: int, body: str) -> None:
+        _check_repo(repo)
+        _check_number(number)
+        self._request(
+            "POST",
+            f"/repos/{self._org}/{repo}/issues/{number}/comments",
+            token,
+            json={"body": body},
         )

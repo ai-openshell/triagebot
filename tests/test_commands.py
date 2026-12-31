@@ -76,8 +76,41 @@ OPENSHELL_1234 = IssueRef("openshell", 1234)
         (
             "accepted",
             None,
+            Command("accept", error="Reply `@TriageBot accept` in the issue's thread."),
+        ),
+        (
+            "accept Ship it",
+            CARD,
+            Command("accept", IssueRef("openshell", 42), comment="Ship it"),
+        ),
+        (
+            "<@U0000000000> Decline  Out of scope.\n\nSee <#C0000000000|design>. \n",
+            CARD,
             Command(
-                "accept", error="Reply `@TriageBot accepted` in the issue's thread."
+                "decline",
+                IssueRef("openshell", 42),
+                comment="Out of scope.\n\nSee <#C0000000000|design>.",
+            ),
+        ),
+        (
+            "needs-info Which version?",
+            CARD,
+            Command("needs_info", IssueRef("openshell", 42), comment="Which version?"),
+        ),
+        (
+            "needs-info",
+            CARD,
+            Command(
+                "needs_info",
+                error="A comment is required: "
+                "`@TriageBot needs-info <what you need from the reporter>`",
+            ),
+        ),
+        (
+            "decline Not planned",
+            None,
+            Command(
+                "decline", error="Reply `@TriageBot decline` in the issue's thread."
             ),
         ),
         ("validated", CARD, Command("validate", IssueRef("openshell", 42))),
@@ -179,7 +212,7 @@ def test_parse_error_never_echoes_slack_markup(arg):
 def test_parse_run_thread_is_not_a_card():
     run = _run()
     assert parse("accepted", _cfg(), run) == Command(
-        "accept", error="Reply `@TriageBot accepted` in the issue's thread."
+        "accept", error="Reply `@TriageBot accept` in the issue's thread."
     )
     assert parse("triage", _cfg(), run) == Command("triage", error=IN_CHANNEL)
 

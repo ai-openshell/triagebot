@@ -21,9 +21,11 @@ from triagebot.github import (
     SlowDown,
 )
 from triagebot.presenter import Presenter, RetryLater
+from triagebot.slack_markdown import to_github_markdown
 from triagebot.slack_port import MessageGone, SlackError, SlackPort
 from triagebot.status import (
     LABEL_ACCEPTED,
+    LABEL_NEEDS_INFO,
     LABEL_READY_FOR_HUMAN,
     LABEL_TRIAGE_NEEDED,
     LABEL_VALIDATED,
@@ -41,7 +43,9 @@ THUMBS_DOWN = "thumbsdown"
 
 HELP = (
     "Commands: `@TriageBot triage <issue>` (a number, `repo#number` or an issue "
-    "URL), `@TriageBot accepted` or `@TriageBot validated` in a card's thread, "
+    "URL); in a card's thread, `@TriageBot accept [comment]`, "
+    "`@TriageBot validated [comment]`, `@TriageBot needs-info <comment>` or "
+    "`@TriageBot decline <comment>`, the comment posted on the issue; "
     "`@TriageBot link` to connect "
     "your GitHub account, `@TriageBot unlink` to disconnect it, `@TriageBot help`."
 )
@@ -62,7 +66,55 @@ LABELS_REFUSED = (
     "GitHub refused the label change on `{repo}`. "
     "Check that the TriageBot GitHub App is installed on it."
 )
+CLOSE_REFUSED = (
+    "GitHub refused to close the issue on `{repo}`. "
+    "Check that the TriageBot GitHub App is installed on it."
+)
+COMMENT_FAILED = (
+    "The decision was applied, but I couldn't post your comment on GitHub. "
+    "Please post it on the issue yourself."
+)
 _REFUSED_STATUSES = (403, 404)
+
+
+@dataclass(frozen=True)
+class _Decision:
+    add: tuple[str, ...]
+    remove: tuple[str, ...]  # removed only if the issue has them
+    reply: str
+    close: bool = False  # as not planned
+
+
+_DECISIONS = {
+    "accept": _Decision(
+        (LABEL_ACCEPTED,),
+        (LABEL_TRIAGE_NEEDED, LABEL_VALIDATED, LABEL_NEEDS_INFO, LABEL_READY_FOR_HUMAN),
+        "Accepted",
+    ),
+    # The issue is sound and its acceptance is still open.
+    "validate": _Decision(
+        (LABEL_VALIDATED, LABEL_READY_FOR_HUMAN),
+        (LABEL_TRIAGE_NEEDED, LABEL_NEEDS_INFO),
+        "Validated",
+    ),
+    "needs_info": _Decision(
+        (LABEL_NEEDS_INFO,),
+        (LABEL_TRIAGE_NEEDED, LABEL_VALIDATED, LABEL_READY_FOR_HUMAN),
+        "Info requested",
+    ),
+    "decline": _Decision(
+        (),
+        (
+            LABEL_ACCEPTED,
+            LABEL_TRIAGE_NEEDED,
+            LABEL_VALIDATED,
+            LABEL_NEEDS_INFO,
+            LABEL_READY_FOR_HUMAN,
+        ),
+        "Declined",
+        close=True,
+    ),
+}
 
 
 def _daemon(fn: Callable[[], None]) -> None:
@@ -207,10 +259,8 @@ class Requests:
             return
         assert cmd.ref is not None
         try:
-            if cmd.kind == "accept":
-                self._accept(req, cmd.ref)
-            elif cmd.kind == "validate":
-                self._validate(req, cmd.ref)
+            if cmd.kind in _DECISIONS:
+                self._decide(req, cmd.ref, _DECISIONS[cmd.kind], cmd.comment)
             else:
                 self._triage(req, cmd.ref)
         except _Refused as r:
@@ -256,49 +306,55 @@ class Requests:
             )
         return token, login
 
-    # --- accept ---------------------------------------------------------
+    # --- decisions: accept, validate, needs-info, decline ----------------
 
-    def _accept(self, req: _Request, ref: IssueRef) -> None:
+    def _decide(self, req: _Request, ref: IssueRef, d: _Decision, comment: str) -> None:
         token, login = self._authorize(req, ref.repo)
         self._react(req, THUMBS_UP)
         present = self._gh.issue(token, ref.repo, ref.number).labels
-        # Add first, so a failure in between never leaves neither label.
-        self._add_labels(token, ref, [LABEL_ACCEPTED])
-        self._remove_present(
-            token,
-            ref,
-            present,
-            [LABEL_TRIAGE_NEEDED, LABEL_VALIDATED, LABEL_READY_FOR_HUMAN],
-        )
-        self._audit_labels(req, ref)
-        self._reply(req, f"Accepted by <@{req.user}> (@{login})")
-        self._decided(
-            ref,
-            req,
-            login,
-            add=[LABEL_ACCEPTED],
-            remove=[LABEL_TRIAGE_NEEDED, LABEL_VALIDATED, LABEL_READY_FOR_HUMAN],
-        )
-
-    # --- validate -------------------------------------------------------
-
-    def _validate(self, req: _Request, ref: IssueRef) -> None:
-        """Record that the issue is sound and its acceptance is still open."""
-        token, login = self._authorize(req, ref.repo)
-        self._react(req, THUMBS_UP)
-        present = self._gh.issue(token, ref.repo, ref.number).labels
+        # Close first, so a refused close leaves the issue's labels as they were.
+        if d.close:
+            with self._label_change(ref, CLOSE_REFUSED, "close_refused"):
+                self._gh.close_issue(token, ref.repo, ref.number)
+            self._audit_issue("issue_closed", req, ref)
         # Add first, so a failure in between never leaves no state label.
-        self._add_labels(token, ref, [LABEL_VALIDATED, LABEL_READY_FOR_HUMAN])
-        self._remove_present(token, ref, present, [LABEL_TRIAGE_NEEDED])
+        if d.add:
+            self._add_labels(token, ref, list(d.add))
+        self._remove_present(token, ref, present, list(d.remove))
         self._audit_labels(req, ref)
-        self._reply(req, f"Validated by <@{req.user}> (@{login})")
+        # The decision stands whether or not its comment can be posted.
+        posted = self._comment(token, req, ref, comment)
+        self._reply(req, f"{d.reply} by <@{req.user}> (@{login})")
         self._decided(
             ref,
             req,
             login,
-            add=[LABEL_VALIDATED, LABEL_READY_FOR_HUMAN],
-            remove=[LABEL_TRIAGE_NEEDED],
+            add=d.add,
+            remove=d.remove,
+            state="closed" if d.close else None,
         )
+        if not posted:
+            self._ephemeral(req, COMMENT_FAILED)
+
+    def _comment(self, token: str, req: _Request, ref: IssueRef, text: str) -> bool:
+        """Post the requester's comment on the issue; False if GitHub refused it."""
+        if not text:
+            return True
+        body = to_github_markdown(text, self._linked_login)
+        try:
+            self._gh.add_comment(token, ref.repo, ref.number, body)
+        except GitHubError as e:
+            self._audit_issue("comment_failed", req, ref, e.status)
+            return False
+        except AuthExpired:
+            self._audit_issue("comment_failed", req, ref, 401)
+            return False
+        self._audit_issue("comment_posted", req, ref)
+        return True
+
+    def _linked_login(self, slack_user: str) -> str | None:
+        link = self._store.get_link(slack_user)
+        return link.github_login if link else None
 
     def _decided(
         self,
@@ -306,10 +362,11 @@ class Requests:
         req: _Request,
         login: str,
         *,
-        add: list[str],
-        remove: list[str],
+        add: tuple[str, ...],
+        remove: tuple[str, ...],
+        state: str | None = None,
     ) -> None:
-        """Show on the card the label changes GitHub has just confirmed."""
+        """Show on the card the changes GitHub has just confirmed."""
         key = _key(ref)
         self._resume(key)
         item = self._store.get_item(key)
@@ -318,7 +375,7 @@ class Requests:
         labels = [x for x in item.data.get("labels") or [] if x not in remove]
         labels += [x for x in add if x not in labels]
         self._presenter.issue_state(
-            item, item.data.get("state") or "open", labels, login, req.user
+            item, state or item.data.get("state") or "open", labels, login, req.user
         )
 
     # --- triage ---------------------------------------------------------
@@ -385,7 +442,12 @@ class Requests:
                     self._gh.remove_label(token, ref.repo, ref.number, label)
 
     @contextlib.contextmanager
-    def _label_change(self, ref: IssueRef) -> Iterator[None]:
+    def _label_change(
+        self,
+        ref: IssueRef,
+        refused: str = LABELS_REFUSED,
+        action: str = "labels_refused",
+    ) -> Iterator[None]:
         # GitHub answers 403 or 404 to a write the token may not make, most
         # often because the GitHub App is not installed on the repository.
         try:
@@ -393,9 +455,7 @@ class Requests:
         except GitHubError as e:
             if e.status not in _REFUSED_STATUSES:
                 raise
-            raise _Refused(
-                LABELS_REFUSED.format(repo=ref.repo), "labels_refused", e.status
-            ) from None
+            raise _Refused(refused.format(repo=ref.repo), action, e.status) from None
 
     def _resume(self, key: str) -> None:
         # Re-read: an event may have changed the item while GitHub was called.
@@ -547,9 +607,15 @@ class Requests:
         self._ephemeral(req, text)
 
     def _audit_labels(self, req: _Request, ref: IssueRef) -> None:
+        self._audit_issue("labels_changed", req, ref)
+
+    def _audit_issue(
+        self, action: str, req: _Request, ref: IssueRef, status: int | None = None
+    ) -> None:
         audit(
-            "labels_changed",
+            action,
             user=req.user,
             channel=req.channel,
             correlation_id=f"{ref.repo}#{ref.number}",
+            status=status,
         )

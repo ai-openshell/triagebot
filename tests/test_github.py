@@ -299,6 +299,29 @@ def test_add_labels_posts_labels(gh):
 
 
 @respx.mock
+def test_close_issue_closes_as_not_planned(gh):
+    route = respx.patch(f"{API}/repos/example-org/repo/issues/7").respond(200, json={})
+    gh.close_issue("tok", "repo", 7)
+    assert json.loads(route.calls[0].request.content) == {
+        "state": "closed",
+        "state_reason": "not_planned",
+    }
+
+
+@respx.mock
+def test_add_comment_posts_body(gh):
+    route = respx.post(f"{API}/repos/example-org/repo/issues/7/comments").respond(
+        201, json={}
+    )
+    gh.add_comment("tok", "repo", 7, "Line one\nline two")
+    assert json.loads(route.calls[0].request.content) == {"body": "Line one\nline two"}
+    route.respond(403)
+    with pytest.raises(GitHubError) as exc:
+        gh.add_comment("tok", "repo", 7, "x")
+    assert exc.value.status == 403
+
+
+@respx.mock
 def test_401_raises_auth_expired(gh):
     respx.get(f"{API}/user").respond(401, json={"message": "Bad credentials"})
     with pytest.raises(AuthExpired):

@@ -34,7 +34,9 @@ DEVICE_SECRET = "device-secret-value"
 NEW_TOKEN = "new-access-token"
 HELP = (
     "Commands: `@TriageBot triage <issue>` (a number, `repo#number` or an issue "
-    "URL), `@TriageBot accepted` or `@TriageBot validated` in a card's thread, "
+    "URL); in a card's thread, `@TriageBot accept [comment]`, "
+    "`@TriageBot validated [comment]`, `@TriageBot needs-info <comment>` or "
+    "`@TriageBot decline <comment>`, the comment posted on the issue; "
     "`@TriageBot link` to connect "
     "your GitHub account, `@TriageBot unlink` to disconnect it, `@TriageBot help`."
 )
@@ -113,6 +115,12 @@ class FakeGitHub:
     def add_labels(self, token: str, repo: str, number: int, labels) -> None:
         self._enter("add_labels", token, repo, number, list(labels))
 
+    def close_issue(self, token: str, repo: str, number: int) -> None:
+        self._enter("close_issue", token, repo, number)
+
+    def add_comment(self, token: str, repo: str, number: int, body: str) -> None:
+        self._enter("add_comment", token, repo, number, body)
+
     def start_device_flow(self) -> DeviceCode:
         self._enter("start_device_flow")
         return self.device
@@ -126,6 +134,10 @@ class FakeGitHub:
 
     def label_calls(self) -> list[tuple]:
         return [c for c in self.calls if c[0] in ("remove_label", "add_labels")]
+
+    def write_calls(self) -> list[tuple]:
+        writes = ("remove_label", "add_labels", "close_issue", "add_comment")
+        return [c for c in self.calls if c[0] in writes]
 
 
 class FakeTokens:
@@ -988,6 +1000,129 @@ def test_validate_updates_the_card_at_once(rig):
     assert (item.phase, item.minimized) == ("done", True)
 
 
+def test_accept_posts_its_comment_after_the_labels(rig, caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    card = rig.card()
+    rig.store.put_link(Link(OTHER_USER, "octo-dev", b"encrypted"))
+
+    rig.mention(f"accept Thanks &amp; over to <@{OTHER_USER}>", thread_ts=card.ts)
+
+    assert rig.gh.write_calls() == [
+        ("add_labels", "tok-maint", "openshell", 42, ["state:accepted"]),
+        (
+            "add_comment",
+            "tok-maint",
+            "openshell",
+            42,
+            "Thanks & over to @octo-dev",
+        ),
+    ]
+    assert "comment_posted" in _actions(caplog)
+    assert "Thanks" not in caplog.text
+    assert rig.ephemerals() == []
+
+
+def test_needs_info_labels_comments_and_marks_the_card(rig):
+    card = rig.card()
+    rig.gh.labels[("openshell", 42)] = {TRIAGE_NEEDED, "ready-for:human"}
+
+    ts = rig.mention(
+        "needs-info Which version?\nPlease attach logs.", thread_ts=card.ts
+    )
+
+    assert rig.gh.write_calls() == [
+        ("add_labels", "tok-maint", "openshell", 42, ["state:needs-info"]),
+        ("remove_label", "tok-maint", "openshell", 42, TRIAGE_NEEDED),
+        ("remove_label", "tok-maint", "openshell", 42, "ready-for:human"),
+        (
+            "add_comment",
+            "tok-maint",
+            "openshell",
+            42,
+            "Which version?\nPlease attach logs.",
+        ),
+    ]
+    assert rig.reactions_on(ts) == ["thumbsup"]
+    assert rig.replies_in(card.ts) == [f"Info requested by <@{USER}> (@maint)"]
+    item = rig.store.get_item(card.key)
+    assert item.data["labels"] == ["state:needs-info"]
+    assert (item.phase, item.minimized) == ("done", True)
+    message = rig.slack.messages[(CH, card.ts)]
+    assert f"needs info; asked by <@{USER}>" in message["text"]
+    assert message["attachments"][0]["color"] == "#BF8700"
+
+
+def test_decline_closes_removes_labels_then_comments(rig, caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    card = rig.card()
+    rig.gh.labels[("openshell", 42)] = {TRIAGE_NEEDED, "state:needs-info"}
+
+    rig.mention("decline Out of scope for now.", thread_ts=card.ts)
+
+    assert rig.gh.write_calls() == [
+        ("close_issue", "tok-maint", "openshell", 42),
+        ("remove_label", "tok-maint", "openshell", 42, TRIAGE_NEEDED),
+        ("remove_label", "tok-maint", "openshell", 42, "state:needs-info"),
+        ("add_comment", "tok-maint", "openshell", 42, "Out of scope for now."),
+    ]
+    assert rig.replies_in(card.ts) == [f"Declined by <@{USER}> (@maint)"]
+    assert "issue_closed" in _actions(caplog)
+    item = rig.store.get_item(card.key)
+    assert (item.data["state"], item.data["labels"]) == ("closed", [])
+    assert (item.phase, item.minimized) == ("done", True)
+    assert rig.slack.messages[(CH, card.ts)]["attachments"][0]["color"] == "#59636E"
+
+
+@pytest.mark.parametrize("word", ["decline", "needs-info"])
+def test_decision_without_a_required_comment_is_refused(rig, word):
+    card = rig.card()
+
+    ts = rig.mention(f"{word}  ", thread_ts=card.ts)
+
+    assert rig.gh.calls == []
+    assert rig.reactions_on(ts) == ["thumbsdown"]
+    assert rig.replies_in(card.ts)[0].startswith("A comment is required: ")
+
+
+def test_refused_close_names_the_repo(rig, caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    card = rig.card()
+    rig.gh.fail["close_issue"] = GitHubError(403)
+
+    ts = rig.mention("decline Duplicate.", thread_ts=card.ts)
+
+    assert rig.reactions_on(ts) == ["thumbsdown"]
+    assert rig.replies_in(card.ts) == [
+        "GitHub refused to close the issue on `openshell`. "
+        "Check that the TriageBot GitHub App is installed on it."
+    ]
+    assert "close_refused" in _actions(caplog)
+    assert not any(c[0] == "add_comment" for c in rig.gh.calls)
+    assert rig.store.get_item(card.key).data["state"] == "open"
+
+
+def test_a_failed_comment_keeps_the_decision_and_says_so(rig, caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    card = rig.card()
+    rig.gh.fail["add_comment"] = GitHubError(500)
+
+    ts = rig.mention("validated Looks reproducible.", thread_ts=card.ts)
+
+    assert rig.reactions_on(ts) == ["thumbsup"]
+    assert rig.replies_in(card.ts) == [f"Validated by <@{USER}> (@maint)"]
+    assert rig.store.get_item(card.key).data["labels"] == [
+        "state:validated",
+        "ready-for:human",
+    ]
+    assert [e[3] for e in rig.ephemerals()] == [
+        "The decision was applied, but I couldn't post your comment on GitHub. "
+        "Please post it on the issue yourself."
+    ]
+    failed = [a for a in _audits(caplog) if a["action"] == "comment_failed"]
+    assert [a["status"] for a in failed] == [500]
+    assert sum(c[0] == "add_comment" for c in rig.gh.calls) == 1
+
+
 @pytest.mark.parametrize("command", ["accepted", "validated"])
 def test_a_failed_label_change_leaves_the_card_alone(rig, command):
     card = rig.card()
@@ -1099,7 +1234,7 @@ def test_parse_error_gets_thumbs_down_and_reason(rig):
     ts = rig.mention("accepted")
 
     assert rig.reactions_on(ts) == ["thumbsdown"]
-    assert rig.replies_in(ts) == ["Reply `@TriageBot accepted` in the issue's thread."]
+    assert rig.replies_in(ts) == ["Reply `@TriageBot accept` in the issue's thread."]
     assert rig.gh.calls == []
 
 
