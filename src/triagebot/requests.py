@@ -321,17 +321,20 @@ class Requests:
             with self._label_change(ref, CLOSE_REFUSED, "close_refused"):
                 self._gh.close_issue(token, ref.repo, ref.number)
             self._audit_issue("issue_closed", req, ref)
-        removed = d.remove
+        removed: list[str] = []
+        left = ""
         try:
             # Add first, so a failure in between never leaves no state label.
             if d.add:
                 self._add_labels(token, ref, list(d.add))
-            self._remove_present(token, ref, present, list(d.remove))
+            self._remove_present(token, ref, present, list(d.remove), removed)
         except (GitHubError, AuthExpired, _Refused) as e:
             if not d.close:
                 raise
             # The close happened and stands; report it with what is left to do.
-            removed = ()
+            left = ", ".join(
+                f"`{x}`" for x in d.remove if x.lower() in present and x not in removed
+            )
             self._audit_issue("cleanup_failed", req, ref, getattr(e, "status", None))
         else:
             self._audit_labels(req, ref)
@@ -343,11 +346,10 @@ class Requests:
             req,
             login,
             add=d.add,
-            remove=removed,
+            remove=tuple(removed) if left else d.remove,
             state="closed" if d.close else None,
         )
-        if removed != d.remove:
-            left = ", ".join(f"`{x}`" for x in d.remove if x.lower() in present)
+        if left:
             self._ephemeral(req, CLEANUP_FAILED.format(labels=left))
         if not posted:
             self._ephemeral(req, COMMENT_FAILED)
@@ -450,12 +452,20 @@ class Requests:
             self._gh.add_labels(token, ref.repo, ref.number, labels)
 
     def _remove_present(
-        self, token: str, ref: IssueRef, present: frozenset[str], labels: list[str]
+        self,
+        token: str,
+        ref: IssueRef,
+        present: frozenset[str],
+        labels: list[str],
+        removed: list[str] | None = None,
     ) -> None:
+        """`removed` collects each label as GitHub confirms its removal."""
         for label in labels:
             if label.lower() in present:
                 with self._label_change(ref):
                     self._gh.remove_label(token, ref.repo, ref.number, label)
+                if removed is not None:
+                    removed.append(label)
 
     @contextlib.contextmanager
     def _label_change(

@@ -10,7 +10,8 @@ _TOKEN = re.compile(r"<([^<>]*)>|&(amp|lt|gt);")
 _ENTITIES = {"amp": "&", "lt": "<", "gt": ">"}
 # A Slack permalink or deep link names the workspace and channel.
 _SLACK_URL = re.compile(
-    r"(?:https?://(?:[\w-]+\.)*slack\.com\b|slack://)[^\s`<>)\]]*", re.IGNORECASE
+    r"(?:https?://(?:[\w-]+\.)*slack\.com(?!\.?[\w-])|slack://)[^\s`<>)\]]*",
+    re.IGNORECASE,
 )
 _SLACK_LINK = "a Slack link"
 

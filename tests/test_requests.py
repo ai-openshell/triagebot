@@ -1087,8 +1087,15 @@ def test_decline_without_a_comment_is_refused(rig):
 def test_decline_stands_when_label_cleanup_fails(rig, caplog):
     caplog.set_level(logging.INFO, logger="triagebot.audit")
     card = rig.card()
-    rig.gh.labels[("openshell", 42)] = {TRIAGE_NEEDED}
-    rig.gh.fail["remove_label"] = GitHubError(503)
+    rig.gh.labels[("openshell", 42)] = {"state:accepted", TRIAGE_NEEDED}
+    remove_label = rig.gh.remove_label
+
+    def fail_second(token, repo, number, label):
+        if label == TRIAGE_NEEDED:
+            raise GitHubError(503)
+        remove_label(token, repo, number, label)
+
+    rig.gh.remove_label = fail_second
 
     rig.mention("decline Duplicate.", thread_ts=card.ts)
 
@@ -1100,7 +1107,9 @@ def test_decline_stands_when_label_cleanup_fails(rig, caplog):
         "Duplicate.",
     )
     assert rig.replies_in(card.ts) == [f"Declined by <@{USER}> (@maint)"]
-    assert rig.store.get_item(card.key).data["state"] == "closed"
+    item = rig.store.get_item(card.key)
+    assert item.data["state"] == "closed"
+    assert "state:accepted" not in item.data["labels"]
     assert [e[3] for e in rig.ephemerals()] == [
         "The issue is closed, but I couldn't remove its labels. "
         f"Please remove these on GitHub: `{TRIAGE_NEEDED}`."

@@ -26,6 +26,12 @@ LINKED = {"U0000000001": "octo-dev"}
             "(slack://channel?team=T0000000000&id=C0000000000)",
             "see `a Slack link` or the channel (a Slack link)",
         ),
+        (
+            "<https://slack.com.example.test/guide|the guide> "
+            "`https://slack.com.example.test/guide`",
+            "[the guide](https://slack.com.example.test/guide) "
+            "`https://slack.com.example.test/guide`",
+        ),
         ("ask <@U0000000001>", "ask @octo-dev"),
         ("ask <@U0000000002>", "ask a maintainer"),
         ("in <#C0000000000|design> or <#C0000000001>", "in #design or a channel"),
