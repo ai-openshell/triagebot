@@ -163,7 +163,7 @@ On a terminal reaction, from anyone, TriageBot minimizes the card or notice to o
 
 **TriageBot's reactions:**
 
-- Issue card: 👀 on posting; waiting after the triage report; ⏳ while marked needs-info; ✅ once accepted, validated or closed; ⚠️ on `issue.triage_failed`.
+- Issue card: 👀 on posting; waiting after the triage report; ⏳ while marked needs-info, with the card expanded again if an earlier decision minimized it; ✅ once accepted, validated or closed; ⚠️ on `issue.triage_failed`.
 - Release notice: 🎉 on a first-attempt pass; 👀 during analysis; 🔂 on verdict `rerun`; ✅ when the rerun passes; ❌ on verdict `no_rerun` or a failed rerun; ⚠️ on verdict `error`.
 
 **Control:** one entity drives an item at a time.

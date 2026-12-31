@@ -316,11 +316,14 @@ def test_tada_on_issue_ignored(rig):
     assert len(rig.slack.calls) == n_calls
 
 
-def test_waiting_emoji_on_run_ignored(rig):
+@pytest.mark.parametrize(
+    "emoji", ["waiting-for-someone-to-do-something", "hourglass_flowing_sand"]
+)
+def test_issue_only_emoji_on_run_ignored(rig, emoji):
     item = rig.post_run()
     before = rig.stored(item.key)
     n_calls = len(rig.slack.calls)
-    rig.react(item, "waiting-for-someone-to-do-something")
+    rig.react(item, emoji)
     assert rig.stored(item.key) == before
     assert len(rig.slack.calls) == n_calls
 

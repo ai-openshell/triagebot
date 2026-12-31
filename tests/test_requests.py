@@ -1055,6 +1055,24 @@ def test_needs_info_labels_comments_and_marks_the_card(rig):
     assert rig.reactions_on(card.ts) == ["hourglass_flowing_sand"]
 
 
+def test_needs_info_expands_a_card_minimized_by_an_earlier_decision(rig):
+    card = rig.card()
+    rig.mention("accept", thread_ts=card.ts)
+    assert rig.store.get_item(card.key).minimized
+
+    rig.mention("needs-info Which version?", thread_ts=card.ts)
+
+    item = rig.store.get_item(card.key)
+    assert (item.phase, item.minimized) == ("needs_info", False)
+    assert set(rig.slack._get(CH, card.ts)["reactions"]) == {"hourglass_flowing_sand"}
+
+    rig.mention("accept", thread_ts=card.ts)
+
+    item = rig.store.get_item(card.key)
+    assert (item.phase, item.minimized) == ("done", True)
+    assert set(rig.slack._get(CH, card.ts)["reactions"]) == {"white_check_mark"}
+
+
 def test_decline_closes_removes_labels_then_comments(rig, caplog):
     caplog.set_level(logging.INFO, logger="triagebot.audit")
     card = rig.card()

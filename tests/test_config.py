@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from triagebot.config import Config, configured_repo, load
+from triagebot.status import reaction_status
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "config.example.yaml"
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "events"
@@ -83,6 +84,15 @@ def test_partial_reactions_override_only_named_keys(tmp_path):
     cfg = load(_write(tmp_path, data))
     assert cfg.reactions["working"] == ("hourglass",)
     assert cfg.reactions["done"] == ("white_check_mark",)
+
+
+def test_an_emoji_configured_for_another_status_outranks_the_needs_info_default(
+    tmp_path,
+):
+    data = _example()
+    data["reactions"] = {"done": ["white_check_mark", "hourglass_flowing_sand"]}
+    cfg = load(_write(tmp_path, data))
+    assert reaction_status("hourglass_flowing_sand", cfg.reactions) == "done"
 
 
 def test_missing_team_id_fails(tmp_path):

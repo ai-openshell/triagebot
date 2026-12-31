@@ -15,12 +15,13 @@ _MODES = ("post", "find")
 _DEFAULT_REACTIONS: dict[str, tuple[str, ...]] = {
     "working": ("eyes",),
     "waiting": ("waiting-for-someone-to-do-something",),
-    "needs_info": ("hourglass_flowing_sand",),
     "rerunning": ("rerunning-once", "repeat_one"),
     "error": ("warning",),
     "first_pass": ("tada",),
     "done": ("white_check_mark",),
     "failed": ("x",),
+    # Last: an emoji configured under an earlier status keeps that meaning.
+    "needs_info": ("hourglass_flowing_sand",),
 }
 
 _REQUIRED = (
