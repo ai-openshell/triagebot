@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Literal
 
-IssuePhase = Literal["working", "waiting", "done", "error"]
+IssuePhase = Literal["working", "waiting", "needs_info", "done", "error"]
 RunPhase = Literal["working", "rerunning", "first_pass", "done", "failed", "error"]
 Bar = Literal["red", "green", "grey", "amber"]
 
@@ -23,6 +23,7 @@ LABEL_READY_FOR_HUMAN = "ready-for:human"
 _ISSUE_PHASE_LINES: Mapping[str, str] = {
     "working": "triage running",
     "waiting": "waiting for a maintainer's decision",
+    "needs_info": "waiting for the reporter",
     "error": "triage failed",
     "done": "done",
 }
@@ -59,8 +60,14 @@ def issue_status_line(
 def issue_phase_after_state_change(
     phase: IssuePhase, state: str, labels: Sequence[str]
 ) -> IssuePhase:
-    # Accepted, closed, validated and needs-info all end the item in Slack.
-    return "done" if issue_bar(state, labels) != "red" else phase
+    bar = issue_bar(state, labels)
+    if bar == "red":
+        # The reporter is no longer being waited on once the label is gone.
+        return "waiting" if phase == "needs_info" else phase
+    if bar == "amber" and LABEL_VALIDATED not in labels:
+        return "needs_info"
+    # Accepted, closed and validated end the item in Slack.
+    return "done"
 
 
 def reaction_status(name: str, reactions: Mapping[str, tuple[str, ...]]) -> str | None:

@@ -20,6 +20,8 @@ _DEFAULT_REACTIONS: dict[str, tuple[str, ...]] = {
     "first_pass": ("tada",),
     "done": ("white_check_mark",),
     "failed": ("x",),
+    # Last: an emoji configured under an earlier status keeps that meaning.
+    "needs_info": ("hourglass_flowing_sand",),
 }
 
 _REQUIRED = (

@@ -245,6 +245,9 @@ class Presenter:
         phase = issue_phase_after_state_change(
             cast(IssuePhase, item.phase), state, labels
         )
+        if phase == "needs_info" and self._reacting(item):
+            # The reporter is expected back, so the issue's context shows again.
+            item.minimized = False
         was_minimized = item.minimized
         self.set_phase(item, phase)
         if item.minimized == was_minimized:

@@ -20,6 +20,7 @@ from triagebot.status import (
 DEFAULTS = {
     "working": ("eyes",),
     "waiting": ("waiting-for-someone-to-do-something",),
+    "needs_info": ("hourglass_flowing_sand",),
     "rerunning": ("rerunning-once", "repeat_one"),
     "error": ("warning",),
     "first_pass": ("tada",),
@@ -97,6 +98,9 @@ def test_issue_status_line(phase, state, labels, actor, expected):
         ("waiting", "open", [LABEL_ACCEPTED], "done"),
         ("working", "closed", [], "done"),
         ("waiting", "open", [LABEL_VALIDATED], "done"),
+        ("waiting", "open", [LABEL_NEEDS_INFO], "needs_info"),
+        ("needs_info", "open", [LABEL_VALIDATED, LABEL_NEEDS_INFO], "done"),
+        ("needs_info", "open", [LABEL_TRIAGE_NEEDED], "waiting"),
         ("waiting", "open", [LABEL_TRIAGE_NEEDED], "waiting"),
         ("working", "open", [], "working"),
         ("error", "open", [], "error"),

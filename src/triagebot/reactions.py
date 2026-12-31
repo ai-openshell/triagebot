@@ -43,8 +43,8 @@ class Reactions:
             status = "done" if status == "failed" else status
             if status not in _ISSUE_PHASES:
                 return
-        elif status == "waiting":
-            return
+        elif status in ("waiting", "needs_info"):
+            return  # issue-only phases mean nothing on a release notice
 
         terminal = status in TERMINAL
         if not terminal and item.controller != BOT:
