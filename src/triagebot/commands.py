@@ -19,16 +19,31 @@ _URL = re.compile(
 ERR_WHICH_ISSUE = "Say which issue: `@TriageBot triage 1234`"
 ERR_TRIAGE_BARE = "In this thread, send `@TriageBot triage` with no issue."
 ERR_TRIAGE_CHANNEL = "Send `@TriageBot triage <issue>` in the channel, not in a thread."
-ERR_ACCEPT_THREAD = "Reply `@TriageBot accepted` in the issue's thread."
-ERR_VALIDATE_THREAD = "Reply `@TriageBot validated` in the issue's thread."
 ERR_PR = "PRs aren't supported"
 ERR_NUMBER = "Issue numbers are positive whole numbers."
+
+_DECISIONS = frozenset({"accept", "validate", "decline", "needs_info"})
+ERR_DECISION_THREAD = "Reply `@TriageBot {word}` in the issue's thread."
+# These two always tell the reporter why, so they need a comment.
+_COMMENT_REQUIRED = {
+    "decline": "A comment is required: `@TriageBot decline <why it won't be done>`",
+    "needs_info": (
+        "A comment is required: "
+        "`@TriageBot needs-info <what you need from the reporter>`"
+    ),
+}
 
 _KINDS = {
     "accept": "accept",
     "accepted": "accept",
     "validate": "validate",
     "validated": "validate",
+    "decline": "decline",
+    "declined": "decline",
+    "needs-info": "needs_info",
+    "needs_info": "needs_info",
+    "need-info": "needs_info",
+    "need_info": "needs_info",
     "triage": "triage",
     "link": "link",
     "unlink": "unlink",
@@ -44,9 +59,20 @@ class IssueRef:
 
 @dataclass(frozen=True)
 class Command:
-    kind: Literal["accept", "validate", "triage", "link", "unlink", "help", "unknown"]
+    kind: Literal[
+        "accept",
+        "validate",
+        "decline",
+        "needs_info",
+        "triage",
+        "link",
+        "unlink",
+        "help",
+        "unknown",
+    ]
     ref: IssueRef | None = None
     error: str | None = None  # set when the text names something invalid
+    comment: str = ""
 
 
 def _card_ref(thread_item: Item | None) -> IssueRef | None:
@@ -92,7 +118,8 @@ def parse(
 ) -> Command:
     """`thread_item` is the item whose thread the text was sent in, if any;
     `in_thread` says it was sent in a thread at all."""
-    words = _MENTION.sub("", text, count=1).casefold().split()
+    body = _MENTION.sub("", text, count=1)
+    words = body.casefold().split()
     if not words:
         return Command("help")
     kind = _KINDS.get(words[0])
@@ -101,11 +128,14 @@ def parse(
     if kind in ("link", "unlink", "help"):
         return Command(kind)
     card = _card_ref(thread_item)
-    if kind in ("accept", "validate"):
-        if card:
-            return Command(kind, card)
-        error = ERR_ACCEPT_THREAD if kind == "accept" else ERR_VALIDATE_THREAD
-        return Command(kind, error=error)
+    if kind in _DECISIONS:
+        if card is None:
+            return Command(kind, error=ERR_DECISION_THREAD.format(word=words[0]))
+        rest = body.split(maxsplit=1)[1:]
+        comment = rest[0].strip() if rest else ""
+        if not comment and kind in _COMMENT_REQUIRED:
+            return Command(kind, error=_COMMENT_REQUIRED[kind])
+        return Command(kind, card, comment=comment)
     if in_thread or thread_item is not None:
         # A card's thread already says which issue; no other thread may ask.
         if card is None:

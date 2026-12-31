@@ -80,6 +80,34 @@ OPENSHELL_1234 = IssueRef("openshell", 1234)
                 "accept", error="Reply `@TriageBot accepted` in the issue's thread."
             ),
         ),
+        (
+            "<@U0000000000> Decline  Out of scope.\n\nSee <#C0000000000|design>. \n",
+            CARD,
+            Command(
+                "decline",
+                IssueRef("openshell", 42),
+                comment="Out of scope.\n\nSee <#C0000000000|design>.",
+            ),
+        ),
+        (
+            "need_info Which version?",
+            CARD,
+            Command("needs_info", IssueRef("openshell", 42), comment="Which version?"),
+        ),
+        (
+            "declined Duplicate.",
+            CARD,
+            Command("decline", IssueRef("openshell", 42), comment="Duplicate."),
+        ),
+        (
+            "needs-info",
+            CARD,
+            Command(
+                "needs_info",
+                error="A comment is required: "
+                "`@TriageBot needs-info <what you need from the reporter>`",
+            ),
+        ),
         ("validated", CARD, Command("validate", IssueRef("openshell", 42))),
         ("Validate", CARD, Command("validate", IssueRef("openshell", 42))),
         (

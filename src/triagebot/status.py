@@ -17,6 +17,7 @@ TERMINAL: frozenset[str] = frozenset({"done", "failed", "first_pass"})
 LABEL_ACCEPTED = "state:accepted"
 LABEL_TRIAGE_NEEDED = "state:triage-needed"
 LABEL_VALIDATED = "state:validated"
+LABEL_NEEDS_INFO = "state:needs-info"
 LABEL_READY_FOR_HUMAN = "ready-for:human"
 
 _ISSUE_PHASE_LINES: Mapping[str, str] = {
@@ -34,7 +35,7 @@ def issue_bar(state: str, labels: Sequence[str]) -> Bar:
         return "green"
     if state == "closed":
         return "grey"
-    if LABEL_VALIDATED in labels:
+    if LABEL_VALIDATED in labels or LABEL_NEEDS_INFO in labels:
         return "amber"
     return "red"
 
@@ -48,15 +49,17 @@ def issue_status_line(
     if bar == "grey":
         return "closed"
     if bar == "amber":
-        by = f" by @{actor}" if actor else ""
-        return f"validated{by}; decision pending"
+        if LABEL_VALIDATED in labels:
+            by = f" by @{actor}" if actor else ""
+            return f"validated{by}; decision pending"
+        return f"needs info; asked by @{actor}" if actor else "needs info"
     return _ISSUE_PHASE_LINES[phase]
 
 
 def issue_phase_after_state_change(
     phase: IssuePhase, state: str, labels: Sequence[str]
 ) -> IssuePhase:
-    # Accepted, closed and validated all end the item in Slack.
+    # Accepted, closed, validated and needs-info all end the item in Slack.
     return "done" if issue_bar(state, labels) != "red" else phase
 
 
