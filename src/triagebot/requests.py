@@ -70,6 +70,10 @@ CLOSE_REFUSED = (
     "GitHub refused to close the issue on `{repo}`. "
     "Check that the TriageBot GitHub App is installed on it."
 )
+CLEANUP_FAILED = (
+    "The issue is closed, but I couldn't remove its labels. "
+    "Please remove these on GitHub: {labels}."
+)
 COMMENT_FAILED = (
     "The decision was applied, but I couldn't post your comment on GitHub. "
     "Please post it on the issue yourself."
@@ -94,12 +98,12 @@ _DECISIONS = {
     # The issue is sound and its acceptance is still open.
     "validate": _Decision(
         (LABEL_VALIDATED, LABEL_READY_FOR_HUMAN),
-        (LABEL_TRIAGE_NEEDED, LABEL_NEEDS_INFO),
+        (LABEL_ACCEPTED, LABEL_TRIAGE_NEEDED, LABEL_NEEDS_INFO),
         "Validated",
     ),
     "needs_info": _Decision(
         (LABEL_NEEDS_INFO,),
-        (LABEL_TRIAGE_NEEDED, LABEL_VALIDATED, LABEL_READY_FOR_HUMAN),
+        (LABEL_ACCEPTED, LABEL_TRIAGE_NEEDED, LABEL_VALIDATED, LABEL_READY_FOR_HUMAN),
         "Info requested",
     ),
     "decline": _Decision(
@@ -317,11 +321,20 @@ class Requests:
             with self._label_change(ref, CLOSE_REFUSED, "close_refused"):
                 self._gh.close_issue(token, ref.repo, ref.number)
             self._audit_issue("issue_closed", req, ref)
-        # Add first, so a failure in between never leaves no state label.
-        if d.add:
-            self._add_labels(token, ref, list(d.add))
-        self._remove_present(token, ref, present, list(d.remove))
-        self._audit_labels(req, ref)
+        removed = d.remove
+        try:
+            # Add first, so a failure in between never leaves no state label.
+            if d.add:
+                self._add_labels(token, ref, list(d.add))
+            self._remove_present(token, ref, present, list(d.remove))
+        except (GitHubError, AuthExpired, _Refused) as e:
+            if not d.close:
+                raise
+            # The close happened and stands; report it with what is left to do.
+            removed = ()
+            self._audit_issue("cleanup_failed", req, ref, getattr(e, "status", None))
+        else:
+            self._audit_labels(req, ref)
         # The decision stands whether or not its comment can be posted.
         posted = self._comment(token, req, ref, comment)
         self._reply(req, f"{d.reply} by <@{req.user}> (@{login})")
@@ -330,9 +343,12 @@ class Requests:
             req,
             login,
             add=d.add,
-            remove=d.remove,
+            remove=removed,
             state="closed" if d.close else None,
         )
+        if removed != d.remove:
+            left = ", ".join(f"`{x}`" for x in d.remove if x.lower() in present)
+            self._ephemeral(req, CLEANUP_FAILED.format(labels=left))
         if not posted:
             self._ephemeral(req, COMMENT_FAILED)
 

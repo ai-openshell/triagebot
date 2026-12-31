@@ -8,8 +8,11 @@ from collections.abc import Callable
 # channel and link as an <...> token.
 _TOKEN = re.compile(r"<([^<>]*)>|&(amp|lt|gt);")
 _ENTITIES = {"amp": "&", "lt": "<", "gt": ">"}
-# A Slack permalink names the workspace and channel.
-_SLACK_URL = re.compile(r"https?://([^/]+\.)?slack\.com(/|$)", re.IGNORECASE)
+# A Slack permalink or deep link names the workspace and channel.
+_SLACK_URL = re.compile(
+    r"(?:https?://(?:[\w-]+\.)*slack\.com\b|slack://)[^\s`<>)\]]*", re.IGNORECASE
+)
+_SLACK_LINK = "a Slack link"
 
 
 def _unescape(text: str) -> str:
@@ -40,7 +43,8 @@ def to_github_markdown(text: str, login_for: Callable[[str], str | None]) -> str
         url = _unescape(target)
         named = bool(label) and label != url
         if _SLACK_URL.match(url):
-            return label if named else "a Slack link"
+            return label if named else _SLACK_LINK
         return f"[{label}]({url})" if named else url
 
-    return _TOKEN.sub(token, text)
+    # Slack leaves a URL inside code formatting as plain text, not a token.
+    return _SLACK_URL.sub(_SLACK_LINK, _TOKEN.sub(token, text))

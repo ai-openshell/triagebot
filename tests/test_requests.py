@@ -1024,7 +1024,11 @@ def test_accept_posts_its_comment_after_the_labels(rig, caplog):
 
 def test_needs_info_labels_comments_and_marks_the_card(rig):
     card = rig.card()
-    rig.gh.labels[("openshell", 42)] = {TRIAGE_NEEDED, "ready-for:human"}
+    rig.gh.labels[("openshell", 42)] = {
+        "state:accepted",
+        TRIAGE_NEEDED,
+        "ready-for:human",
+    }
 
     ts = rig.mention(
         "needs-info Which version?\nPlease attach logs.", thread_ts=card.ts
@@ -1032,6 +1036,7 @@ def test_needs_info_labels_comments_and_marks_the_card(rig):
 
     assert rig.gh.write_calls() == [
         ("add_labels", "tok-maint", "openshell", 42, ["state:needs-info"]),
+        ("remove_label", "tok-maint", "openshell", 42, "state:accepted"),
         ("remove_label", "tok-maint", "openshell", 42, TRIAGE_NEEDED),
         ("remove_label", "tok-maint", "openshell", 42, "ready-for:human"),
         (
@@ -1077,6 +1082,30 @@ def test_decline_without_a_comment_is_refused(rig):
     assert rig.gh.calls == []
     assert rig.reactions_on(ts) == ["thumbsdown"]
     assert rig.replies_in(card.ts)[0].startswith("A comment is required: ")
+
+
+def test_decline_stands_when_label_cleanup_fails(rig, caplog):
+    caplog.set_level(logging.INFO, logger="triagebot.audit")
+    card = rig.card()
+    rig.gh.labels[("openshell", 42)] = {TRIAGE_NEEDED}
+    rig.gh.fail["remove_label"] = GitHubError(503)
+
+    rig.mention("decline Duplicate.", thread_ts=card.ts)
+
+    assert rig.gh.write_calls()[-1] == (
+        "add_comment",
+        "tok-maint",
+        "openshell",
+        42,
+        "Duplicate.",
+    )
+    assert rig.replies_in(card.ts) == [f"Declined by <@{USER}> (@maint)"]
+    assert rig.store.get_item(card.key).data["state"] == "closed"
+    assert [e[3] for e in rig.ephemerals()] == [
+        "The issue is closed, but I couldn't remove its labels. "
+        f"Please remove these on GitHub: `{TRIAGE_NEEDED}`."
+    ]
+    assert "cleanup_failed" in _actions(caplog)
 
 
 def test_refused_close_names_the_repo(rig, caplog):
