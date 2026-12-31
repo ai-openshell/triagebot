@@ -1084,18 +1084,26 @@ def test_decline_without_a_comment_is_refused(rig):
     assert rig.replies_in(card.ts)[0].startswith("A comment is required: ")
 
 
-def test_decline_stands_when_label_cleanup_fails(rig, caplog):
+@pytest.mark.parametrize(
+    ("failing", "left", "status"),
+    [
+        # Acceptance GitHub still shows outranks the close, under its own actor.
+        ("state:accepted", f"`state:accepted`, `{TRIAGE_NEEDED}`", "accepted"),
+        (TRIAGE_NEEDED, f"`{TRIAGE_NEEDED}`", "closed"),
+    ],
+)
+def test_decline_stands_when_label_cleanup_fails(rig, caplog, failing, left, status):
     caplog.set_level(logging.INFO, logger="triagebot.audit")
-    card = rig.card()
+    card = rig.card(labels=("state:accepted", TRIAGE_NEEDED))
     rig.gh.labels[("openshell", 42)] = {"state:accepted", TRIAGE_NEEDED}
     remove_label = rig.gh.remove_label
 
-    def fail_second(token, repo, number, label):
-        if label == TRIAGE_NEEDED:
+    def fail_one(token, repo, number, label):
+        if label == failing:
             raise GitHubError(503)
         remove_label(token, repo, number, label)
 
-    rig.gh.remove_label = fail_second
+    rig.gh.remove_label = fail_one
 
     rig.mention("decline Duplicate.", thread_ts=card.ts)
 
@@ -1109,10 +1117,10 @@ def test_decline_stands_when_label_cleanup_fails(rig, caplog):
     assert rig.replies_in(card.ts) == [f"Declined by <@{USER}> (@maint)"]
     item = rig.store.get_item(card.key)
     assert item.data["state"] == "closed"
-    assert "state:accepted" not in item.data["labels"]
+    assert rig.slack.messages[(CH, card.ts)]["text"].endswith(status)
     assert [e[3] for e in rig.ephemerals()] == [
         "The issue is closed, but I couldn't remove its labels. "
-        f"Please remove these on GitHub: `{TRIAGE_NEEDED}`."
+        f"Please remove these on GitHub: {left}."
     ]
     assert "cleanup_failed" in _actions(caplog)
 

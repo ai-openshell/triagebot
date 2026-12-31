@@ -203,7 +203,7 @@ A maintainer replies with a decision in the card's thread. TriageBot makes the c
 | `needs-info <comment>` (or `need-info`; `_` works for `-`) | `state:needs-info` | `state:accepted`, `state:triage-needed`, `state:validated`, `ready-for:human` | The issue stays open |
 | `decline <comment>` (or `declined`) | | `state:accepted`, `state:triage-needed`, `state:validated`, `state:needs-info`, `ready-for:human` | Closes the issue as not planned |
 
-`decline` closes the issue before it changes labels, so a refused close leaves the labels as they were. If the close succeeds and a label change then fails, the close stands: TriageBot updates the card, still posts the comment, and privately tells the maintainer which labels to remove by hand. Labels are added before any are removed.
+`decline` closes the issue before it changes labels, so a refused close leaves the labels as they were. If the close succeeds and a label change then fails, the close stands: TriageBot updates the card, still posts the comment, and privately tells the maintainer which labels to remove by hand. If `state:accepted` is one of them, the card stays green under the bar rule and keeps the name of whoever accepted, until the label is removed. Labels are added before any are removed.
 
 **Comments.** Everything after the command word, trimmed, is the comment. `needs-info` and `decline` require one; without it TriageBot refuses the request and changes nothing. TriageBot posts the comment on the issue as the maintainer only after the label changes and the close succeed. If posting fails, the decision stands and the card updates as usual; TriageBot privately tells the maintainer so they can post it by hand. It does not retry.
 

@@ -392,8 +392,14 @@ class Requests:
             return
         labels = [x for x in item.data.get("labels") or [] if x not in remove]
         labels += [x for x in add if x not in labels]
+        actor: str | None = login
+        actor_slack: str | None = req.user
+        if LABEL_ACCEPTED in labels and LABEL_ACCEPTED not in add:
+            # An acceptance this decision could not remove keeps its own actor.
+            actor = item.data.get("actor")
+            actor_slack = item.data.get("actor_slack")
         self._presenter.issue_state(
-            item, state or item.data.get("state") or "open", labels, login, req.user
+            item, state or item.data.get("state") or "open", labels, actor, actor_slack
         )
 
     # --- triage ---------------------------------------------------------
