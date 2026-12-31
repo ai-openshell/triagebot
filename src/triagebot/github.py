@@ -357,7 +357,6 @@ class GitHubClient:
         )
 
     def close_issue(self, token: str, repo: str, number: int) -> None:
-        """Close the issue as not planned."""
         _check_repo(repo)
         _check_number(number)
         self._request(

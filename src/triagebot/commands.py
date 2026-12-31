@@ -22,16 +22,8 @@ ERR_TRIAGE_CHANNEL = "Send `@TriageBot triage <issue>` in the channel, not in a 
 ERR_PR = "PRs aren't supported"
 ERR_NUMBER = "Issue numbers are positive whole numbers."
 
-# Decisions are made in a card's thread; each may carry a comment.
-_THREAD_ERRORS = {
-    kind: f"Reply `@TriageBot {word}` in the issue's thread."
-    for kind, word in (
-        ("accept", "accept"),
-        ("validate", "validated"),
-        ("decline", "decline"),
-        ("needs_info", "needs-info"),
-    )
-}
+_DECISIONS = frozenset({"accept", "validate", "decline", "needs_info"})
+ERR_DECISION_THREAD = "Reply `@TriageBot {word}` in the issue's thread."
 # These two always tell the reporter why, so they need a comment.
 _COMMENT_REQUIRED = {
     "decline": "A comment is required: `@TriageBot decline <why it won't be done>`",
@@ -47,7 +39,11 @@ _KINDS = {
     "validate": "validate",
     "validated": "validate",
     "decline": "decline",
+    "declined": "decline",
     "needs-info": "needs_info",
+    "needs_info": "needs_info",
+    "need-info": "needs_info",
+    "need_info": "needs_info",
     "triage": "triage",
     "link": "link",
     "unlink": "unlink",
@@ -76,7 +72,7 @@ class Command:
     ]
     ref: IssueRef | None = None
     error: str | None = None  # set when the text names something invalid
-    comment: str = ""  # a decision's text after the command word, as typed
+    comment: str = ""
 
 
 def _card_ref(thread_item: Item | None) -> IssueRef | None:
@@ -132,9 +128,9 @@ def parse(
     if kind in ("link", "unlink", "help"):
         return Command(kind)
     card = _card_ref(thread_item)
-    if kind in _THREAD_ERRORS:
+    if kind in _DECISIONS:
         if card is None:
-            return Command(kind, error=_THREAD_ERRORS[kind])
+            return Command(kind, error=ERR_DECISION_THREAD.format(word=words[0]))
         rest = body.split(maxsplit=1)[1:]
         comment = rest[0].strip() if rest else ""
         if not comment and kind in _COMMENT_REQUIRED:

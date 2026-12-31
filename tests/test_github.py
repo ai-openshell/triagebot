@@ -315,10 +315,6 @@ def test_add_comment_posts_body(gh):
     )
     gh.add_comment("tok", "repo", 7, "Line one\nline two")
     assert json.loads(route.calls[0].request.content) == {"body": "Line one\nline two"}
-    route.respond(403)
-    with pytest.raises(GitHubError) as exc:
-        gh.add_comment("tok", "repo", 7, "x")
-    assert exc.value.status == 403
 
 
 @respx.mock

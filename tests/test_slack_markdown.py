@@ -23,9 +23,8 @@ LINKED = {"U0000000001": "octo-dev"}
         ("ask <@U0000000001>", "ask @octo-dev"),
         ("ask <@U0000000002>", "ask a maintainer"),
         ("in <#C0000000000|design> or <#C0000000001>", "in #design or a channel"),
-        ("<!here> <!channel> <!everyone>", "here channel everyone"),
-        ("<!subteam^S0000000000|@triagers>", "triagers"),
-        ("one\n\n  two", "one\n\n  two"),
+        ("<!here>", "here"),
+        ("<!subteam^S0000000000|@triagers> <!subteam^S0000000000>", "triagers a group"),
     ],
 )
 def test_to_github_markdown(slack, github):

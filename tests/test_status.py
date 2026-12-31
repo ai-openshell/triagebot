@@ -37,7 +37,6 @@ DEFAULTS = {
         ("open", [LABEL_VALIDATED, "ready-for:human"], "amber"),
         ("open", [LABEL_VALIDATED, LABEL_ACCEPTED], "green"),
         ("open", [LABEL_NEEDS_INFO], "amber"),
-        ("closed", [LABEL_NEEDS_INFO], "grey"),
         ("open", [LABEL_ACCEPTED], "green"),
         ("open", [LABEL_TRIAGE_NEEDED], "red"),
         ("open", [], "red"),

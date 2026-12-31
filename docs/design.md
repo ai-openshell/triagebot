@@ -121,7 +121,7 @@ TriageBot stores item → `ts` (an item is `repo#issue` or a run ID), processed 
 
 ## Commands and identity
 
-Requests are @mentions, so the channel sees who asked: `@TriageBot triage <issue>`; in a card's thread the decisions `@TriageBot accept [comment]` (or `accepted`), `@TriageBot validated [comment]`, `@TriageBot needs-info <comment>` and `@TriageBot decline <comment>`; `@TriageBot link`, `@TriageBot unlink`, `@TriageBot help`. A bare issue number means `ai-openshell/openshell`; other repos need a URL or `repo#number`. `triage <issue>` is accepted only in the channel. In an issue card's thread a bare `triage` means that card's issue; in any other thread `triage` is refused. TriageBot listens to anyone in its channels and answers in the request's thread. Replies to `help`, `link` and `unlink` are visible only to the person who asked (ephemeral). An ephemeral reply to a request made at the top level of the channel is posted at the top level, because Slack shows an ephemeral message in a thread only when the thread already has replies.
+Requests are @mentions, so the channel sees who asked: `@TriageBot triage <issue>`; in a card's thread the decisions `accept`, `validated`, `needs-info` and `decline` (see F2); `@TriageBot link`, `@TriageBot unlink`, `@TriageBot help`. A bare issue number means `ai-openshell/openshell`; other repos need a URL or `repo#number`. `triage <issue>` is accepted only in the channel. In an issue card's thread a bare `triage` means that card's issue; in any other thread `triage` is refused. TriageBot listens to anyone in its channels and answers in the request's thread. Replies to `help`, `link` and `unlink` are visible only to the person who asked (ephemeral). An ephemeral reply to a request made at the top level of the channel is posted at the top level, because Slack shows an ephemeral message in a thread only when the thread already has replies.
 
 **Linking:**
 
@@ -200,14 +200,14 @@ A maintainer replies with a decision in the card's thread. TriageBot makes the c
 | --- | --- | --- | --- |
 | `accept [comment]` (or `accepted`) | `state:accepted` | `state:triage-needed`, `state:validated`, `state:needs-info`, `ready-for:human` | The factory acts on the label |
 | `validated [comment]` | `state:validated`, `ready-for:human` | `state:triage-needed`, `state:needs-info` | The issue stays open; acceptance is delegated or postponed |
-| `needs-info <comment>` | `state:needs-info` | `state:triage-needed`, `state:validated`, `ready-for:human` | The issue stays open |
-| `decline <comment>` | | `state:accepted`, `state:triage-needed`, `state:validated`, `state:needs-info`, `ready-for:human` | Closes the issue as not planned |
+| `needs-info <comment>` (or `need-info`; `_` works for `-`) | `state:needs-info` | `state:triage-needed`, `state:validated`, `ready-for:human` | The issue stays open |
+| `decline <comment>` (or `declined`) | | `state:accepted`, `state:triage-needed`, `state:validated`, `state:needs-info`, `ready-for:human` | Closes the issue as not planned |
 
-`decline` closes the issue before it changes labels, so a refused close leaves the labels as they were. Labels are added before any are removed. Each decision finishes the item in Slack.
+`decline` closes the issue before it changes labels, so a refused close leaves the labels as they were. Labels are added before any are removed.
 
-**Comments.** Everything after the command word, trimmed, with its line breaks kept, is the comment. It is optional for `accept` and `validated`, and required for `needs-info` and `decline`, which tell the reporter what is needed or why; without one TriageBot refuses the request and changes nothing. TriageBot posts the comment on the issue as the maintainer only after the label changes and the close succeed. If the comment fails, the decision stands and the card updates as usual; TriageBot tells the maintainer privately that the comment wasn't posted, so they can post it by hand. It does not retry.
+**Comments.** Everything after the command word, trimmed, is the comment. `needs-info` and `decline` require one; without it TriageBot refuses the request and changes nothing. TriageBot posts the comment on the issue as the maintainer only after the label changes and the close succeed. If posting fails, the decision stands and the card updates as usual; TriageBot privately tells the maintainer so they can post it by hand. It does not retry.
 
-Before posting, TriageBot turns Slack's message markup into GitHub Markdown: `&amp;`, `&lt;` and `&gt;` are unescaped; `<url|text>` becomes `[text](url)` and `<url>` the bare URL, except that a link to Slack is replaced by its text, or by "a Slack link"; a user mention becomes the person's linked GitHub handle, or "a maintainer" if they have none; `<#C…|name>` becomes `#name`, or "a channel" without a name; `<!here>`, `<!channel>` and `<!everyone>` become the plain words, and a user-group mention its name without `@`. Everything else is left as typed. No Slack user, channel or workspace ID reaches GitHub.
+Before posting, TriageBot converts Slack markup to GitHub Markdown: links keep their text and URL (a link to Slack becomes its text), a user mention becomes the person's linked GitHub handle or "a maintainer", and channel and group mentions become plain names. No Slack user, channel or workspace ID reaches GitHub.
 
 Once GitHub confirms a decision's label changes and close, TriageBot updates the card at once. The bar shows only confirmed GitHub state: a failed call changes nothing. Changes made on GitHub reach the card as `issue.state_changed`. Delegation is conversation in the thread, and TriageBot assigns nobody.
 
