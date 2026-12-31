@@ -68,6 +68,7 @@ def test_reaction_defaults_apply():
     assert cfg.reactions == {
         "working": ("eyes",),
         "waiting": ("waiting-for-someone-to-do-something",),
+        "needs_info": ("hourglass_flowing_sand",),
         "rerunning": ("rerunning-once", "repeat_one"),
         "error": ("warning",),
         "first_pass": ("tada",),

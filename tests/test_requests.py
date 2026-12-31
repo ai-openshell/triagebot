@@ -1051,7 +1051,8 @@ def test_needs_info_labels_comments_and_marks_the_card(rig):
     assert rig.replies_in(card.ts) == [f"Info requested by <@{USER}> (@maint)"]
     item = rig.store.get_item(card.key)
     assert item.data["labels"] == ["state:needs-info"]
-    assert (item.phase, item.minimized) == ("done", True)
+    assert (item.phase, item.minimized) == ("needs_info", False)
+    assert rig.reactions_on(card.ts) == ["hourglass_flowing_sand"]
 
 
 def test_decline_closes_removes_labels_then_comments(rig, caplog):
