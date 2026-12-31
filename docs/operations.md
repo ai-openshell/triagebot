@@ -16,6 +16,10 @@ helm upgrade --install triagebot deploy/helm/triagebot -f <private values file>
 | `existingSecret` | The name of a Secret you create, with the keys `slack-bot-token`, `slack-app-token`, `github-app-client-secret` and `token-encryption-key`. |
 | `persistence.*` | Size, storage class and access mode of the database volume. Install-time only; see [Storage](#storage). |
 
+## Image
+
+`deploy/build.sh` builds the image with Cloud Build and pushes it to Artifact Registry, tagged with the commit it was built from (usage in its header). It uploads only the files the image needs and prints the pushed digest; put that digest, or the commit tag, in the values file's `image` settings.
+
 ## Settings
 
 Config is a YAML file named by `TRIAGEBOT_CONFIG` (see `config.example.yaml`). The chart writes it from the `config` value.
