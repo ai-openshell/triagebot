@@ -162,18 +162,19 @@ class SocketWatch:
     def __init__(
         self,
         last_pong: Callable[[], float | None],
-        clock: Callable[[], float] = time.time,
+        wall: Callable[[], float] = time.time,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._last_pong = last_pong
-        self._clock = clock
-        self._last_ok = clock()
+        self._wall = wall  # the library stamps pongs with wall-clock time
+        self._monotonic = monotonic
+        self._last_ok = monotonic()
 
     def down_too_long(self) -> bool:
-        now = self._clock()
         pong = self._last_pong()
-        if pong is not None and now - pong < SOCKET_STALE_SECONDS:
-            self._last_ok = now
-        return now - self._last_ok > SOCKET_DOWN_LIMIT_SECONDS
+        if pong is not None and self._wall() - pong < SOCKET_STALE_SECONDS:
+            self._last_ok = self._monotonic()
+        return self._monotonic() - self._last_ok > SOCKET_DOWN_LIMIT_SECONDS
 
 
 @dataclass
@@ -220,6 +221,7 @@ def run(cfg: Config, secrets: Secrets, clients: Clients | None = None) -> None:
     audit.set_bot_id(cfg.bot_id)
     clients = clients or real_clients()
     stop = threading.Event()
+    slack_down = threading.Event()
     handler_lock = threading.Lock()
     opened: list[Callable[[], Any]] = []  # cleanups, in opening order
     pull = None
@@ -281,7 +283,9 @@ def run(cfg: Config, secrets: Secrets, clients: Clients | None = None) -> None:
                     "Slack connection down for over %d seconds; exiting",
                     SOCKET_DOWN_LIMIT_SECONDS,
                 )
-                pull.cancel()  # without stop set, run() exits 1
+                slack_down.set()
+                stop.set()  # wake queue callbacks that are waiting to retry
+                pull.cancel()
 
         start_ticker(check_socket, SOCKET_CHECK_SECONDS, stop)
 
@@ -305,7 +309,7 @@ def run(cfg: Config, secrets: Secrets, clients: Clients | None = None) -> None:
         if not stop.is_set():
             _log.error("queue subscription ended: %s", type(exc).__name__)
             code = 1
-    if not stop.is_set():
+    if slack_down.is_set() or not stop.is_set():
         code = 1
     stop.set()
     _close(opened, pull)

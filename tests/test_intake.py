@@ -748,6 +748,7 @@ class FakeWorld:
         self.pull_error: Exception | None = None
         self.ready = threading.Event()
         self.cancelled = threading.Event()
+        self.stop_set_at_cancel: bool | None = None
 
     def clients(self) -> app.Clients:
         world = self
@@ -788,6 +789,9 @@ class FakeWorld:
                 assert world.cancelled.wait(5)
 
             def cancel(self):
+                if world.stop_set_at_cancel is None:
+                    intake = world.subscribed["callback"].__self__
+                    world.stop_set_at_cancel = intake._stop.is_set()
                 world.order.append("pull.cancel")
                 world.cancelled.set()
 
@@ -863,6 +867,19 @@ def test_run_exits_1_when_queue_stream_ends(tmp_path, caplog):
     assert exc.value.code == 1
     assert world.order[-3:] == ["pull.cancel", "subscriber.close", "socket.close"]
     _no_content_logged(caplog, SECRET_TEXT)
+
+
+def test_run_exits_1_and_wakes_callbacks_when_slack_stays_down(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "SOCKET_CHECK_SECONDS", 0.001)
+    monkeypatch.setattr(app, "SOCKET_DOWN_LIMIT_SECONDS", 0)
+    world = FakeWorld()  # its socket never reports a pong
+    cfg = dataclasses.replace(_cfg(), db_path=str(tmp_path / "db.sqlite"))
+    with pytest.raises(SystemExit) as exc:
+        app.run(cfg, _secrets(), world.clients())
+    assert exc.value.code == 1
+    # Callbacks waiting to retry watch the stop event, so it is set first.
+    assert world.stop_set_at_cancel is True
+    assert world.order[-2:] == ["subscriber.close", "socket.close"]
 
 
 def test_run_startup_failure_is_content_free(tmp_path, caplog):
