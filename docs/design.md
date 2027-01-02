@@ -121,7 +121,7 @@ TriageBot stores item → `ts` (an item is `repo#issue` or a run ID), processed 
 
 ## Commands and identity
 
-Requests are @mentions, so the channel sees who asked: `@TriageBot triage <issue>`; in a card's thread the decisions `accept`, `validated`, `needs-info` and `decline` (see F2); `@TriageBot link`, `@TriageBot unlink`, `@TriageBot help`. A bare issue number means `ai-openshell/openshell`; other repos need a URL or `repo#number`. `triage <issue>` is accepted only in the channel. In an issue card's thread a bare `triage` means that card's issue; in any other thread `triage` is refused. TriageBot listens to anyone in its channels and answers in the request's thread. Replies to `help`, `link` and `unlink` are visible only to the person who asked (ephemeral). An ephemeral reply to a request made at the top level of the channel is posted at the top level, because Slack shows an ephemeral message in a thread only when the thread already has replies.
+Requests are @mentions, so the channel sees who asked: `@TriageBot triage <issue>`; in a card's thread the decisions `accept`, `valid`, `needs-info` and `decline` (see F2); `@TriageBot link`, `@TriageBot unlink`, `@TriageBot help`. A bare issue number means `ai-openshell/openshell`; other repos need a URL or `repo#number`. `triage <issue>` is accepted only in the channel. In an issue card's thread a bare `triage` means that card's issue; in any other thread `triage` is refused. TriageBot listens to anyone in its channels and answers in the request's thread. Replies to `help`, `link` and `unlink` are visible only to the person who asked (ephemeral). An ephemeral reply to a request made at the top level of the channel is posted at the top level, because Slack shows an ephemeral message in a thread only when the thread already has replies.
 
 **Linking:**
 
@@ -200,7 +200,7 @@ A maintainer replies with a decision in the card's thread. TriageBot makes the c
 | Command | Adds | Removes, if present | Then |
 | --- | --- | --- | --- |
 | `accept [comment]` (or `accepted`) | `state:accepted` | `state:triage-needed`, `state:validated`, `state:needs-info`, `ready-for:human` | The factory acts on the label |
-| `validated [comment]` | `state:validated`, `ready-for:human` | `state:accepted`, `state:triage-needed`, `state:needs-info` | The issue stays open; acceptance is delegated or postponed |
+| `valid [comment]` (or `validate`, `validated`) | `state:validated`, `ready-for:human` | `state:accepted`, `state:triage-needed`, `state:needs-info` | The issue stays open; acceptance is delegated or postponed |
 | `needs-info <comment>` (or `need-info`; `_` works for `-`) | `state:needs-info` | `state:accepted`, `state:triage-needed`, `state:validated`, `ready-for:human` | The issue stays open |
 | `decline <comment>` (or `declined`) | | `state:accepted`, `state:triage-needed`, `state:validated`, `state:needs-info`, `ready-for:human` | Closes the issue as not planned |
 
