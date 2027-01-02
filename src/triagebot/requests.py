@@ -459,7 +459,16 @@ class Requests:
             self._presenter.reply(card, ALREADY_DECIDED)
             return
         self._flip(token, ref, req, self._gh.issue(token, ref.repo, ref.number).labels)
-        self._resume(key)
+        # The old status no longer holds; the card shows none until the
+        # factory's issue.triage_requested resets it to working.
+        item = self._store.get_item(key)  # an event may have changed it
+        if item is None:
+            return
+        if item.data.get("triage_id") == card.data.get("triage_id"):
+            self._presenter.hold_reactions(item)
+        else:
+            # The reset already ran while GitHub was called.
+            self._presenter.resume_control(item)
 
     def _flip(
         self, token: str, ref: IssueRef, req: _Request, present: frozenset[str]

@@ -38,6 +38,12 @@ class SlackPort(Protocol):
         self, channel: str, thread_ts: str, text: str, *, broadcast: bool = False
     ) -> str: ...
 
+    def post_text(self, channel: str, text: str) -> str:
+        """Post plain text at the top level, with links unfurled."""
+        ...
+
+    def permalink(self, channel: str, ts: str) -> str: ...
+
     def ephemeral(
         self, channel: str, user: str, text: str, *, thread_ts: str | None = None
     ) -> None: ...
@@ -122,6 +128,19 @@ class BoltSlack(SlackPort):
             unfurl_media=False,
         )
         return resp["ts"]
+
+    def post_text(self, channel: str, text: str) -> str:
+        resp = _call(
+            self._client.chat_postMessage,
+            channel=channel,
+            text=text,
+            unfurl_links=True,  # a message permalink unfurls as the message
+        )
+        return resp["ts"]
+
+    def permalink(self, channel: str, ts: str) -> str:
+        resp = _call(self._client.chat_getPermalink, channel=channel, message_ts=ts)
+        return resp["permalink"]
 
     def ephemeral(
         self, channel: str, user: str, text: str, *, thread_ts: str | None = None

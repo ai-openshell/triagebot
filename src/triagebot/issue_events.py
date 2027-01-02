@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Turns `issue.*` queue events into Slack actions."""
 
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+
 from triagebot.config import Config, configured_repo
 from triagebot.events import Envelope
-from triagebot.presenter import BOT, Presenter
+from triagebot.presenter import BOT, REPLIED, Presenter
 from triagebot.render import markdown_reply
 from triagebot.store import Item, Store, issue_key
 
@@ -13,12 +16,23 @@ _TITLES = {
     "issue_triage_failed": "Triage failed",
 }
 
+# A card posted more recently than this is near enough the bottom of the channel
+# that a broadcast thread reply brings it into view; an older one is linked.
+RECENT_CARD = timedelta(hours=24)
+
 
 class IssueEvents:
-    def __init__(self, cfg: Config, store: Store, presenter: Presenter):
+    def __init__(
+        self,
+        cfg: Config,
+        store: Store,
+        presenter: Presenter,
+        now: Callable[[], datetime],
+    ):
         self._cfg = cfg
         self._store = store
         self._presenter = presenter
+        self._now = now
 
     def _audit(self, action: str, env: Envelope) -> None:
         self._presenter.audit_event(action, env.id)
@@ -85,18 +99,35 @@ class IssueEvents:
             self._store.clear_pending(key)
             return
 
+        # Read before anything clears it: no Slack request means the factory
+        # re-triaged on its own, most often after the reporter added information.
+        requested = self._store.has_pending(key)
         # Keep the old triage_id stored until the reset is complete, so a
         # redelivery after a partial failure runs the whole reset again.
         data["triage_id"] = item.data.get("triage_id")
+        if REPLIED in item.data:
+            data[REPLIED] = item.data[REPLIED]
         item.data = data
         item.minimized = False
         self._presenter.set_phase(item, "working")
         self._presenter.resume_control(item)
         self._presenter.refresh(item)
+        if not requested:
+            self._bring_into_view(env, item)
         item.data["triage_id"] = p.triage_id
         self._store.put_item(item)
         self._store.clear_pending(key)
         self._audit("reset_card", env)
+
+    def _bring_into_view(self, env: Envelope, item: Item) -> None:
+        d = item.data
+        line = f"Reassessing <{d['url']}|{d['repo']}#{d['number']}> with more info"
+        posted = datetime.fromtimestamp(float(item.ts), UTC)
+        if self._now() - posted < RECENT_CARD:
+            self._presenter.reply_once(item, env.id, line, broadcast=True)
+            return
+        self._presenter.link_once(item, env.id, line)
+        self._presenter.reply_once(item, env.id, line)
 
     def _triage_text(self, env: Envelope, kind: str, key: str) -> None:
         p: Envelope.TriageText = getattr(env, kind)

@@ -108,7 +108,7 @@ TriageBot stores item → `ts` (an item is `repo#issue` or a run ID), processed 
 
 | Type | Payload | TriageBot does |
 | --- | --- | --- |
-| `issue.triage_requested` | repo, issue, triage_id, title, author, labels, body_excerpt, url | Post the issue's card, or reset an existing one (F3) |
+| `issue.triage_requested` | repo, issue, triage_id, title, author, labels, body_excerpt, url | Post the issue's card, or reset an existing one and, with no Slack request waiting, bring it back into view (F3) |
 | `issue.contributor_context` | repo, issue, triage_id, markdown | Reply in the card's thread |
 | `issue.triage_report` | repo, issue, triage_id, markdown | Reply in the card's thread |
 | `issue.triage_failed` | repo, issue, triage_id, markdown | Reply in the card's thread |
@@ -163,13 +163,13 @@ On a terminal reaction, from anyone, TriageBot minimizes the card or notice to o
 
 **TriageBot's reactions:**
 
-- Issue card: 👀 on posting; waiting after the triage report; ⏳ while marked needs-info, with the card expanded again if an earlier decision minimized it; ✅ once accepted, validated or closed; ⚠️ on `issue.triage_failed`.
+- Issue card: 👀 on posting and when a re-triage starts; none from a re-triage request until the factory starts it; waiting after the triage report; ⏳ while marked needs-info, with the card expanded again if an earlier decision minimized it; ✅ once accepted, validated or closed; ⚠️ on `issue.triage_failed`.
 - Release notice: 🎉 on a first-attempt pass; 👀 during analysis; 🔂 on verdict `rerun`; ✅ when the rerun passes; ❌ on verdict `no_rerun` or a failed rerun; ⚠️ on verdict `error`.
 
 **Control:** one entity drives an item at a time.
 
 - When a person adds a status reaction, they take control. TriageBot removes its own reactions there, replies "Handing control to @person", and stops setting reactions. It stores the person's decision first and retries those Slack calls if Slack rate-limits them. It still posts factory results and keeps the bar current.
-- A request to TriageBot on the item (`@TriageBot accept`, `@TriageBot triage`) hands control back. TriageBot resumes its own reactions and ignores reactions people added earlier.
+- A request to TriageBot on the item (`@TriageBot accept`, `@TriageBot triage`) hands control back. TriageBot resumes its own reactions and ignores reactions people added earlier. A re-triage request removes TriageBot's status reaction and adds none until the factory's `issue.triage_requested` arrives.
 
 ## Flows
 
@@ -220,7 +220,13 @@ Once GitHub confirms a decision's label changes and close, TriageBot updates the
    - **Decided** (accepted, validated, needs info or closed): TriageBot asks for `@TriageBot triage` in the card's thread to confirm a re-triage, and changes nothing until it gets one.
    - **Undecided or errored** (👀, waiting, or ⚠️): TriageBot re-triages at once; the issue may have changed.
    - A request made in the card's thread is the confirmation, so it re-triages at once.
-4. A re-triage flips the label as in step 2. Its events carry a new `triage_id` and land in the same card and thread; TriageBot resets the card's status and reactions. The bar still follows GitHub: a closed issue stays grey.
+4. A re-triage flips the label as in step 2, then removes TriageBot's status reaction from the card: the old status no longer holds. The decided card asked from the channel changes no label and keeps its reactions.
+5. The factory's `issue.triage_requested` carries a new `triage_id`; its events land in the same card and thread. TriageBot resets the card to working with 👀 and expands it. The bar still follows GitHub: a closed issue stays grey.
+6. **No Slack request waiting** (the factory re-triaged on its own, most often after the reporter answered a needs-info request): TriageBot also posts "Reassessing repo#number with more info", linked to the issue.
+   - Card posted less than 24 hours ago: as a reply in the card's thread with "Also send to channel" set.
+   - Card posted 24 hours ago or more: as a new channel message followed by the card's permalink, which Slack unfurls so the card shows at the bottom of the channel, and as a plain reply in the card's thread.
+
+   A redelivered event posts neither message again. If the card's message is gone, TriageBot posts the card again instead of the channel message.
 
 ### F4: release run
 

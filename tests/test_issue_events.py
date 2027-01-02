@@ -30,7 +30,11 @@ class Rig:
         self.store = Store(str(tmp_path / "db.sqlite"), "T0000000000", "C0000000000")
         self.slack = FakeSlack()
         self.presenter = Presenter(self.cfg, self.store, self.slack)
-        self.events = IssueEvents(self.cfg, self.store, self.presenter)
+        # FakeSlack's message timestamps start at epoch second 1000.
+        self.now = datetime.fromtimestamp(1000, UTC)
+        self.events = IssueEvents(
+            self.cfg, self.store, self.presenter, lambda: self.now
+        )
 
     def item(self):
         return self.store.get_item(KEY)
@@ -432,3 +436,63 @@ def test_report_card_update_is_retried_after_a_rate_limit(rig):
 
     assert "waiting for a maintainer's decision" in _card_text(rig)
     assert len(rig.calls("reply")) == 1
+
+
+def _reset_unrequested(rig, age: timedelta) -> None:
+    """A card whose triage finished, re-triaged by the factory with no Slack
+    request, `age` after the card was posted."""
+    rig.events.handle(requested())
+    rig.events.handle(text_event("issue_triage_report", "e2"))
+    rig.now = datetime.fromtimestamp(float(rig.item().ts), UTC) + age
+    rig.slack.calls.clear()
+    rig.events.handle(requested(eid="e3", triage_id="t2"))
+
+
+LINE = "Reassessing <https://github.com/example-org/example/issues/7|example#7> with more info"
+
+
+def test_unrequested_retriage_of_a_recent_card_broadcasts_in_its_thread(rig):
+    _reset_unrequested(rig, timedelta(hours=23))
+
+    item = rig.item()
+    assert [c[1:] for c in rig.calls("reply")] == [(CH, item.ts, LINE, True)]
+    assert rig.calls("post_text") == []
+    assert rig.bot_reactions() == {"eyes"}
+
+
+def test_unrequested_retriage_of_an_old_card_links_it_in_the_channel(rig):
+    _reset_unrequested(rig, timedelta(hours=24))
+
+    item = rig.item()
+    link = f"https://example.slack.com/archives/{CH}/p{item.ts.replace('.', '')}"
+    assert [c[1:] for c in rig.calls("post_text")] == [(CH, f"{LINE}\n{link}")]
+    assert [c[1:] for c in rig.calls("reply")] == [(CH, item.ts, LINE, False)]
+    assert rig.bot_reactions() == {"eyes"}
+
+
+def test_requested_retriage_posts_no_reassessing_line(rig):
+    rig.events.handle(requested())
+    rig.store.add_pending(PendingTriage(KEY, CH, "999.000001", rig.now))
+    rig.slack.calls.clear()
+
+    rig.events.handle(requested(eid="e3", triage_id="t2"))
+
+    assert rig.calls("reply") == []
+    assert rig.calls("post_text") == []
+    assert not rig.store.has_pending(KEY)
+
+
+def test_redelivered_unrequested_retriage_posts_each_line_once(rig):
+    rig.events.handle(requested())
+    rig.now = datetime.fromtimestamp(float(rig.item().ts), UTC) + timedelta(days=2)
+    rig.slack.fail_next("reply", RateLimited(5))
+    with pytest.raises(RetryLater):
+        rig.events.handle(requested(eid="e3", triage_id="t2"))
+    assert rig.item().data["triage_id"] == "t1"
+
+    rig.events.handle(requested(eid="e3", triage_id="t2"))
+    rig.events.handle(requested(eid="e3", triage_id="t2"))
+
+    assert len(rig.calls("post_text")) == 1
+    assert [c[3] for c in rig.calls("reply")] == [LINE, LINE]  # one failed
+    assert rig.item().data["triage_id"] == "t2"

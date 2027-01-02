@@ -759,6 +759,34 @@ def test_triage_undecided_card_retriages_immediately(rig):
     assert len(rig.store.due_pending(START + timedelta(minutes=10))) == 1
 
 
+@pytest.mark.parametrize(
+    ("phase", "labels", "in_thread", "left"),
+    [
+        ("waiting", (TRIAGE_NEEDED,), False, set()),
+        ("error", (TRIAGE_NEEDED,), True, set()),
+        ("done", ("state:accepted",), False, {"white_check_mark"}),
+    ],
+    ids=["undecided-from-channel", "from-its-thread", "decided-from-channel"],
+)
+def test_triage_request_clears_the_card_status_only_when_it_relabels(
+    rig, phase, labels, in_thread, left
+):
+    card = rig.card(phase=phase, labels=labels)
+
+    if in_thread:
+        rig.mention("triage", thread_ts=card.ts)
+    else:
+        rig.mention("triage 42")
+
+    bot = {
+        n
+        for n, u in rig.slack.messages[(CH, card.ts)]["reactions"].items()
+        if "BOT" in u
+    }
+    assert bot == left
+    assert rig.store.get_item(card.key).controller == "bot"
+
+
 # --- link ---------------------------------------------------------------
 
 
@@ -1382,10 +1410,10 @@ def test_handoff_cleanup_still_owed_does_not_block_the_next_triage_request(rig):
     assert len(rig.calls("reply")) == 1
     stored = rig.store.get_item(card.key)
     assert stored.controller == "bot"
-    # The bot wants that reaction again, so the ticker drops the removal and
-    # the stale handoff note without touching Slack.
+    # The card shows no status until the triage starts, so the ticker makes
+    # the removal and drops the stale handoff note.
     rig.slack._failures.clear()
     rig.slack.calls.clear()
     rig.presenter.settle_owed()
-    assert rig.slack.calls == []
+    assert rig.slack.calls == [("remove_reaction", CH, card.ts, WAITING)]
     assert "owed" not in rig.store.get_item(card.key).data

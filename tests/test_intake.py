@@ -105,7 +105,9 @@ class Rig:
         self.store = Store(str(tmp_path / "db.sqlite"), TEAM, "C0000000000")
         self.slack = FakeSlack()
         self.presenter = Presenter(self.cfg, self.store, self.slack)
-        self.issue = IssueEvents(self.cfg, self.store, self.presenter)
+        self.issue = IssueEvents(
+            self.cfg, self.store, self.presenter, lambda: datetime.now(UTC)
+        )
         self.run = RunEvents(
             self.cfg, self.store, self.slack, self.presenter, lambda: datetime.now(UTC)
         )

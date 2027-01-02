@@ -244,6 +244,15 @@ class Store:
                 (self._team, p.key, p.channel, p.thread_ts, due),
             )
 
+    def has_pending(self, key: str) -> bool:
+        """True while a Slack triage request for `key` awaits its triage."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT 1 FROM pending WHERE team_id = ? AND key = ? AND channel = ?",
+                (self._team, key, self._channel),
+            ).fetchone()
+        return row is not None
+
     def clear_pending(self, key: str) -> None:
         with self._lock, self._db:
             self._db.execute(

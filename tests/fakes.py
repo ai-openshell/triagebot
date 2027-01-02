@@ -93,6 +93,24 @@ class FakeSlack:
         }
         return ts
 
+    def post_text(self, channel: str, text: str) -> str:
+        self._enter("post_text", channel, text)
+        ts = self._next_ts()
+        self.messages[(channel, ts)] = {
+            "ts": ts,
+            "text": text,
+            "attachments": [],
+            "thread_ts": None,
+            "bot_id": self.bot_id,
+            "reactions": {},
+        }
+        return ts
+
+    def permalink(self, channel: str, ts: str) -> str:
+        self._enter("permalink", channel, ts)
+        self._get(channel, ts)
+        return f"https://example.slack.com/archives/{channel}/p{ts.replace('.', '')}"
+
     def ephemeral(
         self, channel: str, user: str, text: str, *, thread_ts: str | None = None
     ) -> None:
