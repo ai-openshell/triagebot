@@ -114,6 +114,10 @@ def state_changed(
     )
 
 
+def _pending(rig) -> list[PendingTriage]:
+    return rig.store.due_pending(datetime.now(UTC) + timedelta(days=1))
+
+
 def _audits(caplog) -> list[dict]:
     return [
         json.loads(r.getMessage())
@@ -483,7 +487,7 @@ def test_requested_retriage_posts_no_reassessing_line(rig):
 
     assert rig.calls("reply") == []
     assert rig.calls("post_text") == []
-    assert not rig.store.has_pending(KEY)
+    assert not _pending(rig)
 
 
 def test_redelivered_unrequested_retriage_posts_each_line_once(rig):
@@ -524,10 +528,57 @@ def test_retried_reset_keeps_a_later_slack_request_for_its_own_event(rig):
 
     rig.events.handle(requested(eid="e3", triage_id="t2"))
     assert [c[3] for c in rig.calls("reply")] == [LINE, LINE]  # one failed
-    assert rig.store.has_pending(KEY)
+    assert _pending(rig)
 
     rig.slack.calls.clear()
     rig.events.handle(requested(eid="e4", triage_id="t3"))
     assert rig.calls("reply") == []
     assert rig.calls("post_text") == []
-    assert not rig.store.has_pending(KEY)
+    assert not _pending(rig)
+
+
+class _Crash(Exception):
+    """The process stops here."""
+
+
+def test_reset_interrupted_at_its_checkpoint_leaves_no_pending_request(
+    rig, tmp_path, monkeypatch
+):
+    rig.events.handle(requested())
+    rig.store.add_pending(PendingTriage(KEY, CH, "999.000001", rig.now))
+
+    def crash(*_):
+        raise _Crash
+
+    # Stop right after the checkpoint is saved.
+    monkeypatch.setattr(rig.store, "clear_pending", crash)
+    rig.slack.fail_next("add_reaction", _Crash())
+    with pytest.raises(_Crash):
+        rig.events.handle(requested(eid="e3", triage_id="t2"))
+
+    rig.store = Store(str(tmp_path / "db.sqlite"), "T0000000000", CH)
+    rig.presenter = Presenter(rig.cfg, rig.store, rig.slack)
+    rig.events = IssueEvents(rig.cfg, rig.store, rig.presenter, lambda: rig.now)
+    rig.events.handle(requested(eid="e3", triage_id="t2"))
+
+    assert rig.item().data["triage_id"] == "t2"
+    assert _pending(rig) == []
+    assert rig.calls("post_text") == []
+
+
+def test_request_made_while_a_first_card_is_retried_keeps_its_timeout(rig):
+    first = PendingTriage(KEY, CH, "999.000001", datetime.now(UTC))
+    later = PendingTriage(KEY, CH, "999.000002", datetime.now(UTC) + timedelta(1))
+    rig.store.add_pending(first)
+    rig.slack.fail_next("post", RateLimited(5))
+    with pytest.raises(RetryLater):
+        rig.events.handle(requested())
+    rig.store.add_pending(later)
+    rig.slack.fail_next("post", RateLimited(5))
+    with pytest.raises(RetryLater):
+        rig.events.handle(requested())
+
+    rig.events.handle(requested())
+
+    assert len(rig.calls("post")) == 3
+    assert [p.thread_ts for p in _pending(rig)] == ["999.000002"]

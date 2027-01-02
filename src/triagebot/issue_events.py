@@ -90,15 +90,18 @@ class IssueEvents:
                 minimized=False,
                 data=data,
             )
-            # Consumed before posting: a later request is not this event's.
-            self._store.clear_pending(key)
+            # The request this event answers is the one waiting when it first
+            # arrived; one made while posting is retried stays for its own event.
+            self._store.see_pending(env.id, key)
             self._presenter.post(item)
+            self._store.take_seen_pending(env.id)
             self._audit("posted_card", env)
             return
 
         if item.data.get("triage_id") == p.triage_id:
             # Redelivery after a partial failure: finish the first post's
             # reaction if nothing has moved on, and never post again.
+            self._store.take_seen_pending(env.id)
             if item.phase == "working" and item.controller == BOT:
                 self._presenter.resume_control(item)
             return
@@ -106,13 +109,7 @@ class IssueEvents:
         reset = item.data.get(_RESET)
         fresh = not reset or reset.get("triage_id") != p.triage_id
         if fresh:
-            # Consume the Slack request this reset answers. None means the
-            # factory re-triaged on its own, most often after the reporter
-            # added information. A request made after this point is not ours.
-            reset = {
-                "triage_id": p.triage_id,
-                "requested": self._store.has_pending(key),
-            }
+            reset = {"triage_id": p.triage_id}
         # Keep the old triage_id stored until the reset is complete, so a
         # redelivery after a partial failure runs the whole reset again.
         data["triage_id"] = item.data.get("triage_id")
@@ -123,9 +120,16 @@ class IssueEvents:
             data[OWED] = {"unreact": unreact}
         item.data = data
         item.minimized = False
-        self._store.put_item(item)
         if fresh:
-            self._store.clear_pending(key)
+            # Consume the Slack request this reset answers in the transaction
+            # that saves the checkpoint. None means the factory re-triaged on
+            # its own, most often after the reporter added information. A
+            # request made after this point is not this reset's.
+            self._store.put_item_taking_pending(
+                item, lambda found: reset.update(requested=found)
+            )
+        else:
+            self._store.put_item(item)
         self._presenter.set_phase(item, "working")
         self._presenter.resume_control(item)
         self._presenter.refresh(item)
