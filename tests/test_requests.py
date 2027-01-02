@@ -759,6 +759,34 @@ def test_triage_undecided_card_retriages_immediately(rig):
     assert len(rig.store.due_pending(START + timedelta(minutes=10))) == 1
 
 
+@pytest.mark.parametrize(
+    ("phase", "labels", "in_thread", "left"),
+    [
+        ("waiting", (TRIAGE_NEEDED,), False, set()),
+        ("error", (TRIAGE_NEEDED,), True, set()),
+        ("done", ("state:accepted",), False, {"white_check_mark"}),
+    ],
+    ids=["undecided-from-channel", "from-its-thread", "decided-from-channel"],
+)
+def test_triage_request_clears_the_card_status_only_when_it_relabels(
+    rig, phase, labels, in_thread, left
+):
+    card = rig.card(phase=phase, labels=labels)
+
+    if in_thread:
+        rig.mention("triage", thread_ts=card.ts)
+    else:
+        rig.mention("triage 42")
+
+    bot = {
+        n
+        for n, u in rig.slack.messages[(CH, card.ts)]["reactions"].items()
+        if "BOT" in u
+    }
+    assert bot == left
+    assert rig.store.get_item(card.key).controller == "bot"
+
+
 # --- link ---------------------------------------------------------------
 
 
@@ -1363,29 +1391,28 @@ def test_timeout_for_a_repo_that_left_the_config_is_cleared_silently(rig):
     assert rig.store.due_pending(rig.clock) == []
 
 
-def test_handoff_cleanup_still_owed_does_not_block_the_next_triage_request(rig):
+@pytest.mark.parametrize("handed_over", [False, True], ids=["bot", "person"])
+def test_rate_limited_status_removal_is_settled_by_the_ticker(rig, handed_over):
     card = rig.card()
-    # A person takes control; removing the bot's reaction is rate-limited.
-    rig.slack.fail_next("remove_reaction", RateLimited(5))
-    with pytest.raises(RetryLater):
-        rig.presenter.take_control(card, OTHER_USER)
-    assert rig.store.get_item(card.key).data["owed"]["unreact"] == [WAITING]
+    if handed_over:
+        # A person took control; removing the bot's reaction was rate-limited.
+        rig.slack.fail_next("remove_reaction", RateLimited(5))
+        with pytest.raises(RetryLater):
+            rig.presenter.take_control(card, OTHER_USER)
     rig.slack.calls.clear()
 
-    # The cleanup would be rate-limited again, but the request never tries it.
     rig.slack.fail_next("remove_reaction", RateLimited(5))
     ts = rig.mention("triage", thread_ts=card.ts)
 
-    assert rig.calls("remove_reaction") == []
     assert [c[0] for c in rig.gh.label_calls()] == ["add_labels"]
     assert rig.reactions_on(ts) == ["thumbsup"]
     assert len(rig.calls("reply")) == 1
-    stored = rig.store.get_item(card.key)
-    assert stored.controller == "bot"
-    # The bot wants that reaction again, so the ticker drops the removal and
-    # the stale handoff note without touching Slack.
-    rig.slack._failures.clear()
+    assert rig.store.get_item(card.key).controller == "bot"
+    # Before any factory event, the ticker removes the old status (and drops
+    # a stale handoff note) without touching GitHub again.
     rig.slack.calls.clear()
     rig.presenter.settle_owed()
-    assert rig.slack.calls == []
+    assert rig.slack.calls == [("remove_reaction", CH, card.ts, WAITING)]
     assert "owed" not in rig.store.get_item(card.key).data
+    assert WAITING not in rig.slack.messages[(CH, card.ts)]["reactions"]
+    assert len(rig.gh.label_calls()) == 1

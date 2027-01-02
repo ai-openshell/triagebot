@@ -4,6 +4,7 @@
 import json
 import sqlite3
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
@@ -41,6 +42,14 @@ CREATE TABLE IF NOT EXISTS pending (
     thread_ts TEXT NOT NULL,
     due TEXT NOT NULL,
     PRIMARY KEY (team_id, key)
+);
+CREATE TABLE IF NOT EXISTS pending_seen (
+    team_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    thread_ts TEXT,
+    due TEXT,
+    PRIMARY KEY (team_id, event_id)
 );
 """
 
@@ -154,23 +163,38 @@ class Store:
 
     def put_item(self, item: Item) -> None:
         with self._lock, self._db:
-            self._db.execute(
-                "INSERT OR REPLACE INTO items "
-                "(team_id, key, kind, channel, ts, owned, phase, controller, minimized, data) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    self._team,
-                    item.key,
-                    item.kind,
-                    item.channel,
-                    item.ts,
-                    int(item.owned),
-                    item.phase,
-                    item.controller,
-                    int(item.minimized),
-                    json.dumps(item.data),
-                ),
-            )
+            self._put_item(item)
+
+    def put_item_taking_pending(self, item: Item, note: Callable[[bool], None]) -> None:
+        """In one transaction: take the item's pending request, tell `note`
+        whether there was one (it may change the item), and save the item."""
+        with self._lock, self._db:
+            found = self._db.execute(
+                "DELETE FROM pending WHERE team_id = ? AND key = ? AND channel = ? "
+                "RETURNING 1",
+                (self._team, item.key, self._channel),
+            ).fetchall()
+            note(bool(found))
+            self._put_item(item)
+
+    def _put_item(self, item: Item) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO items "
+            "(team_id, key, kind, channel, ts, owned, phase, controller, minimized, data) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                self._team,
+                item.key,
+                item.kind,
+                item.channel,
+                item.ts,
+                int(item.owned),
+                item.phase,
+                item.controller,
+                int(item.minimized),
+                json.dumps(item.data),
+            ),
+        )
 
     def claim_event(self, event_id: str) -> bool:
         """Return True the first time an event ID is seen, False afterwards."""
@@ -242,6 +266,35 @@ class Store:
                 "INSERT OR REPLACE INTO pending (team_id, key, channel, thread_ts, due) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (self._team, p.key, p.channel, p.thread_ts, due),
+            )
+
+    def see_pending(self, event_id: str, key: str) -> None:
+        """Record which pending request `key` had when `event_id` was first
+        seen; a later call for the same event keeps the first record."""
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT OR IGNORE INTO pending_seen "
+                "(team_id, event_id, key, thread_ts, due) "
+                "SELECT ?, ?, ?, p.thread_ts, p.due FROM (SELECT 1) "
+                "LEFT JOIN pending p ON p.team_id = ? AND p.key = ? AND p.channel = ?",
+                (self._team, event_id, key, self._team, key, self._channel),
+            )
+
+    def take_seen_pending(self, event_id: str) -> None:
+        """Clear the pending request see_pending recorded for `event_id`, if
+        it is still the one waiting; a request that replaced it stays."""
+        with self._lock, self._db:
+            row = self._db.execute(
+                "DELETE FROM pending_seen WHERE team_id = ? AND event_id = ? "
+                "RETURNING key, thread_ts, due",
+                (self._team, event_id),
+            ).fetchone()
+            if row is None or row[1] is None:
+                return
+            self._db.execute(
+                "DELETE FROM pending WHERE team_id = ? AND key = ? "
+                "AND thread_ts = ? AND due = ?",
+                (self._team, row[0], row[1], row[2]),
             )
 
     def clear_pending(self, key: str) -> None:

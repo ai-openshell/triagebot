@@ -8,7 +8,7 @@ import pytest
 from tests.fakes import FakeSlack, make_cfg
 from triagebot.config import Config
 from triagebot.events import Envelope
-from triagebot.issue_events import IssueEvents
+from triagebot.issue_events import RECENT_CARD, IssueEvents
 from triagebot.presenter import Presenter, RetryLater
 from triagebot.slack_port import RateLimited
 from triagebot.status import BAR_HEX
@@ -30,7 +30,11 @@ class Rig:
         self.store = Store(str(tmp_path / "db.sqlite"), "T0000000000", "C0000000000")
         self.slack = FakeSlack()
         self.presenter = Presenter(self.cfg, self.store, self.slack)
-        self.events = IssueEvents(self.cfg, self.store, self.presenter)
+        # FakeSlack's message timestamps start at epoch second 1000.
+        self.now = datetime.fromtimestamp(1000, UTC)
+        self.events = IssueEvents(
+            self.cfg, self.store, self.presenter, lambda: self.now
+        )
 
     def item(self):
         return self.store.get_item(KEY)
@@ -59,7 +63,11 @@ def _ref(number: int = 7, repo: str = "example") -> Envelope.IssueRef:
 
 
 def requested(
-    eid: str = "e1", triage_id: str = "t1", number: int = 7, repo: str = "example"
+    eid: str = "e1",
+    triage_id: str = "t1",
+    number: int = 7,
+    repo: str = "example",
+    url: str = "",
 ) -> Envelope:
     return Envelope(
         schema_version=1,
@@ -71,7 +79,7 @@ def requested(
             author="octocat",
             labels=["state:triage-needed"],
             body_excerpt="Example body",
-            url=f"https://github.com/example-org/example/issues/{number}",
+            url=url or f"https://github.com/example-org/example/issues/{number}",
         ),
     )
 
@@ -104,6 +112,10 @@ def state_changed(
             issue=_ref(number, repo), labels=labels, state=state, actor=actor
         ),
     )
+
+
+def _pending(rig) -> list[PendingTriage]:
+    return rig.store.due_pending(datetime.now(UTC) + timedelta(days=1))
 
 
 def _audits(caplog) -> list[dict]:
@@ -432,3 +444,141 @@ def test_report_card_update_is_retried_after_a_rate_limit(rig):
 
     assert "waiting for a maintainer's decision" in _card_text(rig)
     assert len(rig.calls("reply")) == 1
+
+
+def _reset_unrequested(rig, age: timedelta, url: str = "") -> None:
+    """A card whose triage finished, re-triaged by the factory with no Slack
+    request, `age` after the card was posted."""
+    rig.events.handle(requested(url=url))
+    rig.events.handle(text_event("issue_triage_report", "e2"))
+    rig.now = datetime.fromtimestamp(float(rig.item().ts), UTC) + age
+    rig.slack.calls.clear()
+    rig.events.handle(requested(eid="e3", triage_id="t2", url=url))
+
+
+LINE = "Reassessing <https://github.com/example-org/example/issues/7|example#7> with more info"
+
+
+def test_unrequested_retriage_of_a_recent_card_broadcasts_in_its_thread(rig):
+    _reset_unrequested(rig, timedelta(hours=23))
+
+    item = rig.item()
+    assert [c[1:] for c in rig.calls("reply")] == [(CH, item.ts, LINE, True)]
+    assert rig.calls("post_text") == []
+    assert rig.bot_reactions() == {"eyes"}
+
+
+def test_unrequested_retriage_of_an_old_card_links_it_in_the_channel(rig):
+    _reset_unrequested(rig, timedelta(hours=24))
+
+    item = rig.item()
+    link = f"https://example.slack.com/archives/{CH}/p{item.ts.replace('.', '')}"
+    assert [c[1:] for c in rig.calls("post_text")] == [(CH, f"{LINE}\n{link}")]
+    assert [c[1:] for c in rig.calls("reply")] == [(CH, item.ts, LINE, False)]
+    assert rig.bot_reactions() == {"eyes"}
+
+
+def test_requested_retriage_posts_no_reassessing_line(rig):
+    rig.events.handle(requested())
+    rig.store.add_pending(PendingTriage(KEY, CH, "999.000001", rig.now))
+    rig.slack.calls.clear()
+
+    rig.events.handle(requested(eid="e3", triage_id="t2"))
+
+    assert rig.calls("reply") == []
+    assert rig.calls("post_text") == []
+    assert not _pending(rig)
+
+
+def test_redelivered_unrequested_retriage_posts_each_line_once(rig):
+    rig.events.handle(requested())
+    rig.now = datetime.fromtimestamp(float(rig.item().ts), UTC) + timedelta(days=2)
+    rig.slack.fail_next("reply", RateLimited(5))
+    with pytest.raises(RetryLater):
+        rig.events.handle(requested(eid="e3", triage_id="t2"))
+    assert rig.item().data["triage_id"] == "t1"
+
+    rig.events.handle(requested(eid="e3", triage_id="t2"))
+    rig.events.handle(requested(eid="e3", triage_id="t2"))
+
+    assert len(rig.calls("post_text")) == 1
+    assert [c[3] for c in rig.calls("reply")] == [LINE, LINE]  # one failed
+    assert rig.item().data["triage_id"] == "t2"
+
+
+@pytest.mark.parametrize("age", [timedelta(hours=1), timedelta(days=2)])
+def test_reassessing_notice_links_only_a_github_issue_url(rig, age):
+    _reset_unrequested(rig, age, url="javascript:alert(1)")
+
+    plain = "Reassessing example#7 with more info"
+    assert [c[3] for c in rig.calls("reply")] == [plain]
+    link = f"https://example.slack.com/archives/{CH}/p{rig.item().ts.replace('.', '')}"
+    expected = [] if age < RECENT_CARD else [(CH, f"{plain}\n{link}")]
+    assert [c[1:] for c in rig.calls("post_text")] == expected
+
+
+def test_retried_reset_keeps_a_later_slack_request_for_its_own_event(rig):
+    rig.events.handle(requested())
+    rig.now = datetime.fromtimestamp(float(rig.item().ts), UTC) + timedelta(days=2)
+    rig.slack.fail_next("reply", RateLimited(5))
+    with pytest.raises(RetryLater):
+        rig.events.handle(requested(eid="e3", triage_id="t2"))
+    # A maintainer asks for triage again before the retry.
+    rig.store.add_pending(PendingTriage(KEY, CH, "999.000001", rig.now))
+
+    rig.events.handle(requested(eid="e3", triage_id="t2"))
+    assert [c[3] for c in rig.calls("reply")] == [LINE, LINE]  # one failed
+    assert _pending(rig)
+
+    rig.slack.calls.clear()
+    rig.events.handle(requested(eid="e4", triage_id="t3"))
+    assert rig.calls("reply") == []
+    assert rig.calls("post_text") == []
+    assert not _pending(rig)
+
+
+class _Crash(Exception):
+    """The process stops here."""
+
+
+def test_reset_interrupted_at_its_checkpoint_leaves_no_pending_request(
+    rig, tmp_path, monkeypatch
+):
+    rig.events.handle(requested())
+    rig.store.add_pending(PendingTriage(KEY, CH, "999.000001", rig.now))
+
+    def crash(*_):
+        raise _Crash
+
+    # Stop right after the checkpoint is saved.
+    monkeypatch.setattr(rig.store, "clear_pending", crash)
+    rig.slack.fail_next("add_reaction", _Crash())
+    with pytest.raises(_Crash):
+        rig.events.handle(requested(eid="e3", triage_id="t2"))
+
+    rig.store = Store(str(tmp_path / "db.sqlite"), "T0000000000", CH)
+    rig.presenter = Presenter(rig.cfg, rig.store, rig.slack)
+    rig.events = IssueEvents(rig.cfg, rig.store, rig.presenter, lambda: rig.now)
+    rig.events.handle(requested(eid="e3", triage_id="t2"))
+
+    assert rig.item().data["triage_id"] == "t2"
+    assert _pending(rig) == []
+    assert rig.calls("post_text") == []
+
+
+def test_request_made_while_a_first_card_is_retried_keeps_its_timeout(rig):
+    first = PendingTriage(KEY, CH, "999.000001", datetime.now(UTC))
+    later = PendingTriage(KEY, CH, "999.000002", datetime.now(UTC) + timedelta(1))
+    rig.store.add_pending(first)
+    rig.slack.fail_next("post", RateLimited(5))
+    with pytest.raises(RetryLater):
+        rig.events.handle(requested())
+    rig.store.add_pending(later)
+    rig.slack.fail_next("post", RateLimited(5))
+    with pytest.raises(RetryLater):
+        rig.events.handle(requested())
+
+    rig.events.handle(requested())
+
+    assert len(rig.calls("post")) == 3
+    assert [p.thread_ts for p in _pending(rig)] == ["999.000002"]

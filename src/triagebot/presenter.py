@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Keeps an item's Slack message in step with its stored state."""
 
+import contextlib
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -177,6 +178,25 @@ class Presenter:
         self._store.put_item(item)
         self.audit_event("replied", event_id)
 
+    def link_card(self, item: Item, text: str) -> None:
+        """Post `text` and the item message's permalink at the top level, so
+        Slack embeds the message there.
+
+        If the message is gone, an owned item is posted again instead (the new
+        message is at the bottom of the channel) and an unowned one is left.
+        """
+        self._settle_reaction(item)
+        try:
+            link = _call(self._slack.permalink, item.channel, item.ts)
+        except MessageGone:
+            if item.owned:
+                self.post(item)
+            else:
+                self._gone(item)
+            return
+        _call(self._slack.post_text, item.channel, f"{text}\n{link}")
+        audit("linked_card", user=None, channel=item.channel, correlation_id=item.key)
+
     def reply(self, item: Item, text: str, *, broadcast: bool = False) -> str | None:
         """Reply in the item's thread. Returns None if an unowned thread is gone."""
         self._settle_reaction(item)
@@ -298,6 +318,29 @@ class Presenter:
     def take_control(self, item: Item, user: str) -> None:
         self.hand_over(item, user)
         self.settle(item)
+
+    def hold_reactions(self, item: Item) -> None:
+        """Hand control back to the bot with no status reaction: remove the
+        bot's reaction and add none until resume_control runs.
+
+        The removal is stored as owed before Slack is called, so settle_owed
+        retries it if Slack rate-limits it."""
+        owed = item.data.setdefault(OWED, {})
+        # The handoff note is stale once the bot has control again.
+        owed.pop("reply", None)
+        # A repost that still owes its reaction has nothing to remove.
+        unreacted = owed.pop("react", None)
+        if self._reacting(item) and not unreacted:
+            unreact = owed.setdefault("unreact", [])
+            if self._emoji(item.phase) not in unreact:
+                unreact.append(self._emoji(item.phase))
+        if not any(owed.values()):
+            item.data.pop(OWED, None)
+        item.controller = BOT
+        item.data[HELD] = True
+        self._store.put_item(item)
+        with contextlib.suppress(RetryLater):  # settle_owed tries again
+            self.settle(item)
 
     def resume_control(self, item: Item) -> None:
         """Hand control back to the bot and (re-)add the current phase's reaction."""

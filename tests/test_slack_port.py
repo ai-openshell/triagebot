@@ -42,6 +42,7 @@ class _Client:
             "ts": "1.1",
             "messages": [{"ts": "1.1"}],
             "bot": {"app_id": "A0000000000"},
+            "permalink": "https://example.slack.com/archives/C0000000000/p1",
         }
 
     def chat_postMessage(self, **kw):
@@ -49,6 +50,9 @@ class _Client:
 
     def chat_update(self, **kw):
         return self._call("chat_update", **kw)
+
+    def chat_getPermalink(self, **kw):
+        return self._call("chat_getPermalink", **kw)
 
     def chat_postEphemeral(self, **kw):
         return self._call("chat_postEphemeral", **kw)
@@ -173,3 +177,14 @@ def test_card_post_and_update_turn_off_slack_auto_parsing():
     slack.post(CH, Message("t", []))
     slack.update(CH, "1.1", Message("t", []))
     assert [kw["parse"] for _, kw in client.calls] == ["none", "none"]
+
+
+def test_bolt_post_text_unfurls_and_permalink_names_the_message():
+    client = _Client()
+    slack = BoltSlack(client)
+    assert slack.post_text(CH, "look") == "1.1"
+    link = slack.permalink(CH, "1.0")
+    assert link == "https://example.slack.com/archives/C0000000000/p1"
+    post, getlink = (kw for _, kw in client.calls)
+    assert post == {"channel": CH, "text": "look", "unfurl_links": True}
+    assert getlink == {"channel": CH, "message_ts": "1.0"}

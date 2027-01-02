@@ -223,7 +223,7 @@ def build_intake(
     presenter = Presenter(cfg, store, slack)
     return Intake(
         store,
-        IssueEvents(cfg, store, presenter),
+        IssueEvents(cfg, store, presenter, now),
         RunEvents(cfg, store, slack, presenter, now),
     )
 

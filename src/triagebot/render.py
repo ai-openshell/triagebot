@@ -155,6 +155,12 @@ def run_notice(
     return Message(summary, _attachment(bar, [_section("\n".join(lines))]))
 
 
+def reassessing(item_data: dict) -> str:
+    """The notice that an issue's triage runs again with more information."""
+    ref_esc = _clip(f"{item_data['repo']}#{item_data['number']}", 200)
+    return f"Reassessing {link(item_data['url'], ref_esc)} with more info"
+
+
 def markdown_reply(title: str, markdown: str) -> str:
     text = _esc(markdown.replace("\x00", ""))
     links: list[str] = []

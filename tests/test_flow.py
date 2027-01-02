@@ -47,7 +47,7 @@ class Flow:
         presenter = Presenter(cfg, self.store, self.slack)
         self.intake = Intake(
             self.store,
-            IssueEvents(cfg, self.store, presenter),
+            IssueEvents(cfg, self.store, presenter, lambda: NOW),
             RunEvents(cfg, self.store, self.slack, presenter, lambda: NOW),
         )
         requests = Requests(
@@ -124,24 +124,26 @@ class Flow:
         return [c[3] for c in self.slack.calls if c[0] == "reply" and c[2] == card]
 
 
+def _triage_requested(eid: str, triage_id: str) -> Envelope:
+    return Envelope(
+        id=eid,
+        issue_triage_requested=Envelope.TriageRequested(
+            issue=_ref(),
+            triage_id=triage_id,
+            title="Example title",
+            author="octocat",
+            labels=["state:triage-needed"],
+            body_excerpt="Example body",
+            url="https://github.com/ai-openshell/openshell/issues/42",
+        ),
+    )
+
+
 def test_card_take_control_accept_and_state_change(tmp_path):
     flow = Flow(tmp_path)
 
     # F1: the factory asks for triage; the card is posted.
-    flow.queue(
-        Envelope(
-            id="e1",
-            issue_triage_requested=Envelope.TriageRequested(
-                issue=_ref(),
-                triage_id="t1",
-                title="Example title",
-                author="octocat",
-                labels=["state:triage-needed"],
-                body_excerpt="Example body",
-                url="https://github.com/ai-openshell/openshell/issues/42",
-            ),
-        )
-    )
+    flow.queue(_triage_requested("e1", "t1"))
     assert flow.bot_reactions() == {"eyes"}
     assert flow.bar() == BAR_HEX["red"]
     assert flow.controller() == "bot"
@@ -190,3 +192,29 @@ def test_card_take_control_accept_and_state_change(tmp_path):
     assert flow.minimized() is True
     assert len(flow.thread_replies()) == 2
     assert "accepted by @maint" in flow.slack.messages[(CH, flow.card_ts())]["text"]
+
+
+def test_retriage_from_the_thread_clears_status_until_the_factory_starts(tmp_path):
+    flow = Flow(tmp_path)
+    flow.queue(_triage_requested("e1", "t1"))
+    flow.queue(
+        Envelope(
+            id="e2",
+            issue_triage_report=Envelope.TriageText(
+                issue=_ref(), triage_id="t1", markdown="Report"
+            ),
+        )
+    )
+    assert flow.bot_reactions() == {"waiting-for-someone-to-do-something"}
+
+    # F3: the label flips; the old status goes and nothing replaces it yet.
+    flow.gh.labels[("openshell", 42)] = set()
+    flow.mention("triage", MAINTAINER)
+    assert flow.bot_reactions() == set()
+
+    # The factory starts: 👀, and no "Reassessing" line for a Slack request.
+    flow.queue(_triage_requested("e3", "t2"))
+    assert flow.bot_reactions() == {"eyes"}
+    assert flow.controller() == "bot"
+    assert not any(r.startswith("Reassessing") for r in flow.thread_replies())
+    assert not [c for c in flow.slack.calls if c[0] == "post_text"]

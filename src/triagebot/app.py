@@ -253,7 +253,7 @@ def run(cfg: Config, secrets: Secrets, clients: Clients | None = None) -> None:
 
         intake = Intake(
             store,
-            IssueEvents(cfg, store, presenter),
+            IssueEvents(cfg, store, presenter, now),
             RunEvents(cfg, store, slack, presenter, now),
             lock=handler_lock,
             stop=stop,

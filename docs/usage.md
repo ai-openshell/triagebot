@@ -47,6 +47,10 @@ To run triage again on a card's issue, reply in its thread:
 @TriageBot triage
 ```
 
+When triage runs again, the card's reaction clears until the factory starts, then shows 👀.
+
+When the factory triages an issue again on its own, most often after the reporter answers a needs-info request, TriageBot says "Reassessing" and brings the card back into view: a broadcast reply in its thread for a card posted in the last day, or a new channel message showing the card for an older one.
+
 ## Decide
 
 Reply in the card's thread with one of these. Text after the command is posted on the issue as a comment from you.
