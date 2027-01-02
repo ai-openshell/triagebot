@@ -42,7 +42,7 @@ sequenceDiagram
 2. The factory's agents do the triage work and its workflows publish events to the `triagebot-events` Pub/Sub topic. The topic carries a protobuf schema (`proto/triagebot/v1/envelope.proto`), so Pub/Sub rejects anything that doesn't match it.
 3. TriageBot pulls each event, skips one it has already processed, and turns it into Slack actions: it posts the issue's card, replies in the card's thread with the contributor context and triage report, and updates the card's color bar and reactions as the issue's labels and state change.
 
-Release runs follow the same path: the factory publishes `run.*` events for a failed or passed run, its analysis and any rerun, and TriageBot posts or finds the notice and replies in its thread. See [F4](design.md#f4-release-run).
+Release runs follow the same path: the factory publishes `run.*` events for a failed or passed run, its analysis and any rerun, and TriageBot replies in the notice's thread. Depending on the workflow's mode in the config, TriageBot posts the first notice itself, or the workflow posts it through the Slack incoming webhook and TriageBot finds and adopts it. See [F4](design.md#f4-release-run).
 
 TriageBot formats each event type with its own template. It shows the Markdown agents supply but never acts on its text.
 
@@ -50,7 +50,7 @@ TriageBot formats each event type with its own template. It shows the Markdown a
 
 1. A maintainer @mentions TriageBot in a card's thread to accept, validate, ask for information on or decline the issue, or asks it to `triage` an issue.
 2. TriageBot checks, asking GitHub each time, that the repo is configured, that the person has linked their GitHub account, that their login is in the repo's `MAINTAINERS.md` on `main`, and that they can change labels. If any check fails or GitHub doesn't answer, it refuses and says why.
-3. TriageBot changes the issue's labels, closes it for `decline`, and posts any comment, all with that maintainer's own GitHub token, so GitHub records the change as theirs. A `triage` request removes and re-adds `state:triage-needed`, which starts step 1 of the path above.
+3. TriageBot changes the issue's labels, closes it for `decline`, and posts any comment, all with that maintainer's own GitHub token, so GitHub records the change as theirs. A `triage` request removes `state:triage-needed` if the issue has it, then adds it, which starts step 1 of the path above. For an issue that is already decided, TriageBot asks for confirmation first; see the [usage guide](usage.md#start-triage).
 4. TriageBot updates the card once GitHub confirms the change. The factory sees the label change on GitHub and acts on it, and reports it back as `issue.state_changed`.
 
 Linking and the full decision table are in [Commands and identity](design.md#commands-and-identity) and [F2](design.md#f2-decisions).
@@ -67,4 +67,4 @@ How factory workflows publish to the topic and authenticate is a factory concern
 
 - **The queue stream ends** or **the Slack connection stays down** for about four minutes: the process exits with status 1 and Kubernetes restarts it. On SIGTERM it finishes running handlers and exits 0.
 - **Slack does not replay** mentions or reactions sent while TriageBot was disconnected.
-- **Queue events wait.** An event not yet acknowledged is delivered again after a restart, and one that Slack rate-limits is retried before later events for the same item. See [The queue](design.md#the-queue).
+- **Queue events wait, up to a limit.** An event still pending on the subscription is delivered again after a restart, and one that Slack rate-limits is retried before later events for the same item. After 20 failed deliveries Pub/Sub moves an event to the dead-letter topic; a restart does not bring it back. Inspect those through the dead-letter subscription that `deploy/pubsub.sh` creates. See [The queue](design.md#the-queue).
