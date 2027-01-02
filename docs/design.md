@@ -237,7 +237,7 @@ Config marks each workflow `post` or `find`. For a `post` workflow, TriageBot po
 ## Deployment
 
 - The same cluster as the factory, in its own workspace: TriageBot holds Slack tokens and maintainers' GitHub tokens, and the factory runs agents on untrusted input.
-- Slack over Socket Mode and Pub/Sub over a pull subscription, both outbound. Workload identity for Pub/Sub. The same deployment later serves CNCF Slack instead of NVIDIA Slack.
+- Slack over Socket Mode and Pub/Sub over a pull subscription, both outbound. The process exits when the Slack connection stays down, so the platform restarts it (see [Operating TriageBot](operations.md)). Workload identity for Pub/Sub. The same deployment later serves CNCF Slack instead of NVIDIA Slack.
 - Event intake and credential access sit behind small interfaces, so TriageBot can move into an OpenShell sandbox (providers for its credentials; service exposure, RFC 0017, for an HTTPS address) without a rewrite.
 
 ## Security

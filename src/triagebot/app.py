@@ -11,7 +11,8 @@ GITHUB_APP_CLIENT_SECRET and TOKEN_ENCRYPTION_KEY (a Fernet key).
 TRIAGEBOT_CONFIG names the YAML config file.
 
 SIGTERM or SIGINT stops new queue messages, lets running handlers finish and
-exits 0.
+exits 0. The end of the queue stream, or a Slack connection that stays down,
+exits 1 so the platform restarts the process.
 """
 
 import logging
@@ -19,6 +20,7 @@ import os
 import signal
 import sys
 import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -33,6 +35,9 @@ from triagebot.config import Config
 _log = logging.getLogger(__name__)
 
 TIMEOUT_CHECK_SECONDS = 30
+SOCKET_CHECK_SECONDS = 15
+SOCKET_STALE_SECONDS = 60  # a pong older than this means the session is dead
+SOCKET_DOWN_LIMIT_SECONDS = 180
 _GITHUB_TIMEOUT_SECONDS = 10
 # Libraries that log request payloads or headers below these levels.
 _LIBRARY_LEVELS = {
@@ -141,6 +146,37 @@ def start_ticker(
     return thread
 
 
+def socket_last_pong(socket: Any) -> float | None:
+    """When the current Socket Mode session last received a pong, if it has."""
+    session = getattr(getattr(socket, "client", None), "current_session", None)
+    return getattr(session, "last_ping_pong_time", None)
+
+
+class SocketWatch:
+    """Tells when the Slack connection has been down too long.
+
+    The Slack library reconnects by itself. This catches the case where every
+    reconnect fails while the process stays alive.
+    """
+
+    def __init__(
+        self,
+        last_pong: Callable[[], float | None],
+        wall: Callable[[], float] = time.time,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._last_pong = last_pong
+        self._wall = wall  # the library stamps pongs with wall-clock time
+        self._monotonic = monotonic
+        self._last_ok = monotonic()
+
+    def down_too_long(self) -> bool:
+        pong = self._last_pong()
+        if pong is not None and self._wall() - pong < SOCKET_STALE_SECONDS:
+            self._last_ok = self._monotonic()
+        return self._monotonic() - self._last_ok > SOCKET_DOWN_LIMIT_SECONDS
+
+
 @dataclass
 class Clients:
     """Factories for the networked clients; tests replace them with fakes."""
@@ -167,7 +203,7 @@ def real_clients() -> Clients:
 
 
 def run(cfg: Config, secrets: Secrets, clients: Clients | None = None) -> None:
-    """Serve until a signal (exit 0) or the end of the queue stream (exit 1)."""
+    """Serve until a signal (exit 0), or exit 1 when the queue stream ends or Slack stays down."""
     from triagebot.github import GitHubClient
     from triagebot.intake import Intake, SlackEvents
     from triagebot.issue_events import IssueEvents
@@ -185,6 +221,7 @@ def run(cfg: Config, secrets: Secrets, clients: Clients | None = None) -> None:
     audit.set_bot_id(cfg.bot_id)
     clients = clients or real_clients()
     stop = threading.Event()
+    slack_down = threading.Event()
     handler_lock = threading.Lock()
     opened: list[Callable[[], Any]] = []  # cleanups, in opening order
     pull = None
@@ -238,6 +275,20 @@ def run(cfg: Config, secrets: Secrets, clients: Clients | None = None) -> None:
 
         start_ticker(tick, TIMEOUT_CHECK_SECONDS, stop)
 
+        watch = SocketWatch(lambda: socket_last_pong(socket))
+
+        def check_socket() -> None:
+            if watch.down_too_long():
+                _log.error(
+                    "Slack connection down for over %d seconds; exiting",
+                    SOCKET_DOWN_LIMIT_SECONDS,
+                )
+                slack_down.set()
+                stop.set()  # wake queue callbacks that are waiting to retry
+                pull.cancel()
+
+        start_ticker(check_socket, SOCKET_CHECK_SECONDS, stop)
+
         def on_signal(signum: int, frame: Any) -> None:
             stop.set()
             # cancel() can block; keep the signal handler short.
@@ -258,7 +309,7 @@ def run(cfg: Config, secrets: Secrets, clients: Clients | None = None) -> None:
         if not stop.is_set():
             _log.error("queue subscription ended: %s", type(exc).__name__)
             code = 1
-    if not stop.is_set():
+    if slack_down.is_set() or not stop.is_set():
         code = 1
     stop.set()
     _close(opened, pull)

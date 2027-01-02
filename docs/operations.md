@@ -31,6 +31,8 @@ Secrets are environment variables. Each may instead be given as `NAME_FILE`, the
 
 Losing the `/data` volume loses card, thread and token-link state.
 
+The Slack library reconnects a dropped Socket Mode connection by itself. If no session has answered a ping for three minutes, which is about four minutes after the last answered ping, the process logs `Slack connection down` and exits with status 1, and Kubernetes restarts it. Slack does not replay mentions or reactions sent while the bot was disconnected.
+
 The bot runs as a one-replica StatefulSet, which claims the volume and starts a replacement pod only after the old one is gone. The claim's access mode defaults to `ReadWriteOncePod`, so only one pod can mount the database; the storage class must be a CSI driver that supports that mode. `helm uninstall` leaves the claim, and its data, in place.
 
 ## Storage
