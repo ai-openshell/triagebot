@@ -36,6 +36,7 @@ _COMMENT_REQUIRED = {
 _KINDS = {
     "accept": "accept",
     "accepted": "accept",
+    "valid": "validate",
     "validate": "validate",
     "validated": "validate",
     "decline": "decline",

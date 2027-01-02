@@ -109,6 +109,7 @@ OPENSHELL_1234 = IssueRef("openshell", 1234)
             ),
         ),
         ("validated", CARD, Command("validate", IssueRef("openshell", 42))),
+        ("valid", CARD, Command("validate", IssueRef("openshell", 42))),
         ("Validate", CARD, Command("validate", IssueRef("openshell", 42))),
         (
             "validated",

@@ -18,7 +18,7 @@ from triagebot.github import (
     TokenSet,
 )
 from triagebot.presenter import Presenter, RetryLater
-from triagebot.requests import Requests
+from triagebot.requests import HELP, Requests
 from triagebot.slack_port import RateLimited
 from triagebot.store import Item, Link, Store
 from triagebot.tokens import TokenKeyMismatch
@@ -32,14 +32,6 @@ START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 TRIAGE_NEEDED = "state:triage-needed"
 DEVICE_SECRET = "device-secret-value"
 NEW_TOKEN = "new-access-token"
-HELP = (
-    "Commands: `@TriageBot triage <issue>` (a number, `repo#number` or an issue "
-    "URL); in a card's thread, `@TriageBot accept [comment]`, "
-    "`@TriageBot validated [comment]`, `@TriageBot needs-info <comment>` or "
-    "`@TriageBot decline <comment>`, the comment posted on the issue; "
-    "`@TriageBot link` to connect "
-    "your GitHub account, `@TriageBot unlink` to disconnect it, `@TriageBot help`."
-)
 
 
 def _cfg() -> Config:
@@ -1271,6 +1263,21 @@ def test_help_replies_with_commands(rig, caplog):
     assert rig.replies_in(ts) == []
     assert rig.ephemerals() == [("ephemeral", CH, USER, HELP, None)]
     assert _actions(caplog) == ["request_help"]
+
+
+def test_help_shows_every_command_once_under_its_listed_name():
+    usages = [line for line in HELP.splitlines() if line.startswith("@TriageBot ")]
+    assert [line.split()[1] for line in usages] == [
+        "triage",
+        "triage",
+        "accept",
+        "valid",
+        "needs-info",
+        "decline",
+        "link",
+        "unlink",
+        "help",
+    ]
 
 
 def test_ephemeral_reply_stays_in_the_thread_it_was_asked_in(rig):

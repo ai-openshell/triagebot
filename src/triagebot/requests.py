@@ -41,14 +41,39 @@ _TIMEOUT_MINUTES = int(PENDING_TIMEOUT.total_seconds() // 60)
 THUMBS_UP = "thumbsup"
 THUMBS_DOWN = "thumbsdown"
 
-HELP = (
-    "Commands: `@TriageBot triage <issue>` (a number, `repo#number` or an issue "
-    "URL); in a card's thread, `@TriageBot accept [comment]`, "
-    "`@TriageBot validated [comment]`, `@TriageBot needs-info <comment>` or "
-    "`@TriageBot decline <comment>`, the comment posted on the issue; "
-    "`@TriageBot link` to connect "
-    "your GitHub account, `@TriageBot unlink` to disconnect it, `@TriageBot help`."
-)
+USAGE_URL = "https://github.com/ai-openshell/triagebot/blob/main/docs/usage.md"
+HELP = f"""\
+*TriageBot* acts on issues on your behalf, labeling and commenting on them to \
+move them forward. It is also the voice of the factory's triage agent in Slack.
+
+*In the channel*
+```
+@TriageBot triage <issue>
+    Start triage. <issue> is a number, repo#number or an issue URL.
+```
+*In a card's thread*
+```
+@TriageBot triage
+    Run triage again on this issue.
+@TriageBot accept [comment]
+    Accept the issue.
+@TriageBot valid [comment]
+    Confirm it is a real issue and leave the accept decision for later.
+@TriageBot needs-info <comment>
+    Ask the reporter for more. The issue stays open.
+@TriageBot decline <comment>
+    Close the issue as not planned.
+```
+*Anywhere*
+```
+@TriageBot link
+    Connect your GitHub account. Do this before the commands above.
+@TriageBot unlink
+    Disconnect it.
+@TriageBot help
+    Show this message.
+```
+<{USAGE_URL}|Using TriageBot> explains each command."""
 UNKNOWN = "I don't know that command. Try `@TriageBot help`."
 NOT_LINKED = "Please `@TriageBot link` first."
 EXPIRED = "Your GitHub authorization expired. Please `@TriageBot link` again."
