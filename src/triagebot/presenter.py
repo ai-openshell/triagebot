@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Keeps an item's Slack message in step with its stored state."""
 
+import contextlib
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -22,11 +23,9 @@ BOT = "bot"
 # Item.data flag: the bot holds off reactions until resume_control
 # (post(react=False)).
 HELD = "reactions_held"
-# Item.data key: event IDs whose thread reply was posted (and, suffixed with
-# _TOP, whose top-level message was posted), so a redelivered event does not
-# post twice.
-REPLIED = "replied_events"
-_TOP = ":top"
+# Item.data key: event IDs whose thread reply was posted, so a redelivered
+# event does not reply twice.
+_REPLIED = "replied_events"
 # Item.data key: Slack calls the stored state still owes the message, made by
 # settle(): {"unreact": [emoji], "react": True, "refresh": True, "reply": [text]}.
 OWED = "owed"
@@ -169,29 +168,23 @@ class Presenter:
         """Audit a queue event's outcome in the bot's channel."""
         audit(action, user=None, channel=self._cfg.channel_id, correlation_id=event_id)
 
-    def reply_once(
-        self, item: Item, event_id: str, text: str, *, broadcast: bool = False
-    ) -> None:
+    def reply_once(self, item: Item, event_id: str, text: str) -> None:
         """Reply in the item's thread unless this event already did."""
-        replied = item.data.get(REPLIED) or []
+        replied = item.data.get(_REPLIED) or []
         if event_id in replied:
             return
-        self.reply(item, text, broadcast=broadcast)
-        item.data[REPLIED] = [*replied, event_id]
+        self.reply(item, text)
+        item.data[_REPLIED] = [*replied, event_id]
         self._store.put_item(item)
         self.audit_event("replied", event_id)
 
-    def link_once(self, item: Item, event_id: str, text: str) -> None:
+    def link_card(self, item: Item, text: str) -> None:
         """Post `text` and the item message's permalink at the top level, so
-        Slack embeds the message there, unless this event already did.
+        Slack embeds the message there.
 
         If the message is gone, an owned item is posted again instead (the new
         message is at the bottom of the channel) and an unowned one is left.
         """
-        done = f"{event_id}{_TOP}"
-        replied = item.data.get(REPLIED) or []
-        if done in replied:
-            return
         self._settle_reaction(item)
         try:
             link = _call(self._slack.permalink, item.channel, item.ts)
@@ -200,11 +193,9 @@ class Presenter:
                 self.post(item)
             else:
                 self._gone(item)
-        else:
-            _call(self._slack.post_text, item.channel, f"{text}\n{link}")
-            self.audit_event("linked_card", event_id)
-        item.data[REPLIED] = [*replied, done]
-        self._store.put_item(item)
+            return
+        _call(self._slack.post_text, item.channel, f"{text}\n{link}")
+        audit("linked_card", user=None, channel=item.channel, correlation_id=item.key)
 
     def reply(self, item: Item, text: str, *, broadcast: bool = False) -> str | None:
         """Reply in the item's thread. Returns None if an unowned thread is gone."""
@@ -330,19 +321,26 @@ class Presenter:
 
     def hold_reactions(self, item: Item) -> None:
         """Hand control back to the bot with no status reaction: remove the
-        bot's reaction and add none until resume_control runs."""
-        owed = item.data.get(OWED, {})
+        bot's reaction and add none until resume_control runs.
+
+        The removal is stored as owed before Slack is called, so settle_owed
+        retries it if Slack rate-limits it."""
+        owed = item.data.setdefault(OWED, {})
         # The handoff note is stale once the bot has control again.
         owed.pop("reply", None)
-        self._paid(item, "reply")
-        if owed.get("react"):
-            # The reaction a repost still owes was never added; drop the debt.
-            self._paid(item, "react")
-        elif self._reacting(item):
-            self._react(item, add=None, remove=self._emoji(item.phase))
+        # A repost that still owes its reaction has nothing to remove.
+        unreacted = owed.pop("react", None)
+        if self._reacting(item) and not unreacted:
+            unreact = owed.setdefault("unreact", [])
+            if self._emoji(item.phase) not in unreact:
+                unreact.append(self._emoji(item.phase))
+        if not any(owed.values()):
+            item.data.pop(OWED, None)
         item.controller = BOT
         item.data[HELD] = True
         self._store.put_item(item)
+        with contextlib.suppress(RetryLater):  # settle_owed tries again
+            self.settle(item)
 
     def resume_control(self, item: Item) -> None:
         """Hand control back to the bot and (re-)add the current phase's reaction."""

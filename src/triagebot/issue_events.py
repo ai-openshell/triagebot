@@ -6,8 +6,8 @@ from datetime import UTC, datetime, timedelta
 
 from triagebot.config import Config, configured_repo
 from triagebot.events import Envelope
-from triagebot.presenter import BOT, REPLIED, Presenter
-from triagebot.render import markdown_reply
+from triagebot.presenter import BOT, OWED, Presenter
+from triagebot.render import markdown_reply, reassessing
 from triagebot.store import Item, Store, issue_key
 
 _TITLES = {
@@ -19,6 +19,10 @@ _TITLES = {
 # A card posted more recently than this is near enough the bottom of the channel
 # that a broadcast thread reply brings it into view; an older one is linked.
 RECENT_CARD = timedelta(hours=24)
+# Item.data key: a reset in progress, stored before its first Slack call:
+# {"triage_id": new id, "requested": bool, "notices": [still to send]}.
+# "notices" is absent until the reset decides them.
+_RESET = "reset"
 
 
 class IssueEvents:
@@ -86,8 +90,9 @@ class IssueEvents:
                 minimized=False,
                 data=data,
             )
-            self._presenter.post(item)
+            # Consumed before posting: a later request is not this event's.
             self._store.clear_pending(key)
+            self._presenter.post(item)
             self._audit("posted_card", env)
             return
 
@@ -96,38 +101,58 @@ class IssueEvents:
             # reaction if nothing has moved on, and never post again.
             if item.phase == "working" and item.controller == BOT:
                 self._presenter.resume_control(item)
-            self._store.clear_pending(key)
             return
 
-        # Read before anything clears it: no Slack request means the factory
-        # re-triaged on its own, most often after the reporter added information.
-        requested = self._store.has_pending(key)
+        reset = item.data.get(_RESET)
+        fresh = not reset or reset.get("triage_id") != p.triage_id
+        if fresh:
+            # Consume the Slack request this reset answers. None means the
+            # factory re-triaged on its own, most often after the reporter
+            # added information. A request made after this point is not ours.
+            reset = {
+                "triage_id": p.triage_id,
+                "requested": self._store.has_pending(key),
+            }
         # Keep the old triage_id stored until the reset is complete, so a
         # redelivery after a partial failure runs the whole reset again.
         data["triage_id"] = item.data.get("triage_id")
-        if REPLIED in item.data:
-            data[REPLIED] = item.data[REPLIED]
+        data[_RESET] = reset
+        # A reaction removal still owed (the ticker retries it) survives.
+        unreact = item.data.get(OWED, {}).get("unreact")
+        if unreact:
+            data[OWED] = {"unreact": unreact}
         item.data = data
         item.minimized = False
+        self._store.put_item(item)
+        if fresh:
+            self._store.clear_pending(key)
         self._presenter.set_phase(item, "working")
         self._presenter.resume_control(item)
         self._presenter.refresh(item)
-        if not requested:
-            self._bring_into_view(env, item)
+        self._bring_into_view(item, reset)
+        item.data.pop(_RESET, None)
         item.data["triage_id"] = p.triage_id
         self._store.put_item(item)
-        self._store.clear_pending(key)
         self._audit("reset_card", env)
 
-    def _bring_into_view(self, env: Envelope, item: Item) -> None:
-        d = item.data
-        line = f"Reassessing <{d['url']}|{d['repo']}#{d['number']}> with more info"
-        posted = datetime.fromtimestamp(float(item.ts), UTC)
-        if self._now() - posted < RECENT_CARD:
-            self._presenter.reply_once(item, env.id, line, broadcast=True)
+    def _bring_into_view(self, item: Item, reset: dict) -> None:
+        """Send the reset's notices still owed, recording each as it lands."""
+        if reset["requested"]:
             return
-        self._presenter.link_once(item, env.id, line)
-        self._presenter.reply_once(item, env.id, line)
+        if "notices" not in reset:
+            posted = datetime.fromtimestamp(float(item.ts), UTC)
+            recent = self._now() - posted < RECENT_CARD
+            reset["notices"] = ["broadcast"] if recent else ["link", "reply"]
+            self._store.put_item(item)
+        line = reassessing(item.data)
+        while reset["notices"]:
+            notice = reset["notices"][0]
+            if notice == "link":
+                self._presenter.link_card(item, line)
+            else:
+                self._presenter.reply(item, line, broadcast=notice == "broadcast")
+            reset["notices"].pop(0)
+            self._store.put_item(item)
 
     def _triage_text(self, env: Envelope, kind: str, key: str) -> None:
         p: Envelope.TriageText = getattr(env, kind)
